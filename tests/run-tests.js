@@ -1,0 +1,552 @@
+"use strict";
+/* Local handler tests — in-memory DB fallback (no DATABASE_URL),
+ * Resend HTTP call intercepted via global fetch mock.
+ * Run: node tests/run-tests.js   (or npm test) */
+process.env.ADMIN_PIN = process.env.ADMIN_PIN || "test-pin-xyz";
+process.env.RESEND_API_KEY = process.env.RESEND_API_KEY || "re_test_fake_key";
+delete process.env.DATABASE_URL;
+
+const assert = require("assert");
+const handler = require("../api/_lib/handler");
+const db = require("../api/_lib/db");
+
+/* ---- fetch mock: capture Resend calls, never hit the network ---- */
+const sentEmails = [];
+global.fetch = async (url, opts) => {
+  sentEmails.push({ url, opts });
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ id: "mock-email-id" }),
+    text: async () => "{}",
+  };
+};
+
+function mockRes() {
+  const r = { code: null, body: null };
+  r.status = (c) => {
+    r.code = c;
+    return r;
+  };
+  r.json = (o) => {
+    r.body = o;
+    return r;
+  };
+  return r;
+}
+
+async function call(method, path, body, headers) {
+  const req = {
+    method,
+    url: path,
+    headers: headers || {},
+    body: body === undefined ? undefined : body,
+  };
+  const res = mockRes();
+  await handler(req, res);
+  return res;
+}
+
+function bearer(token) {
+  return { authorization: "Bearer " + token };
+}
+function adminHeaders() {
+  return { "x-admin-pin": process.env.ADMIN_PIN };
+}
+function lastOtpCode() {
+  const mail = sentEmails[sentEmails.length - 1];
+  assert(mail, "expected an email to have been sent");
+  assert.strictEqual(mail.url, "https://api.resend.com/emails");
+  assert.strictEqual(
+    mail.opts.headers.Authorization,
+    "Bearer " + process.env.RESEND_API_KEY
+  );
+  const payload = JSON.parse(mail.opts.body);
+  assert.strictEqual(payload.from, "LARAS <onboarding@resend.dev>");
+  assert.strictEqual(payload.subject, "Kode Verifikasi LARAS");
+  const m = /\b(\d{6})\b/.exec(payload.text);
+  assert(m, "email text must contain a 6-digit code");
+  return { code: m[1], payload };
+}
+
+let passed = 0;
+async function t(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log("  PASS  " + name);
+  } catch (e) {
+    console.error("  FAIL  " + name);
+    console.error(e);
+    process.exitCode = 1;
+    throw e;
+  }
+}
+
+(async () => {
+  db._resetMemory();
+  console.log("LARAS merah-prod API tests (in-memory DB, mocked Resend)\n");
+
+  let boot;
+  await t("bootstrap seeds 12 Edisi products + settings, leaks no buyer data", async () => {
+    const res = await call("GET", "/api/bootstrap");
+    assert.strictEqual(res.code, 200);
+    boot = res.body;
+    assert.strictEqual(boot.products.length, 12);
+    assert.strictEqual(boot.products[0].name, "Dress Midi Floral Rust");
+    assert(boot.shipCfg && boot.shipCfg.rates.jne.jawa === 10000);
+    assert(boot.payCfg && typeof boot.payCfg.dana === "string");
+    assert.strictEqual(boot.buyers, undefined);
+    assert.strictEqual(boot.sessions, undefined);
+  });
+
+  await t("Edisi seed: per-color photo data URLs + one out-of-stock variant", async () => {
+    for (const p of boot.products) {
+      assert(String(p.imageKey).startsWith("data:image/"), "main photo data URL: " + p.name);
+      for (const c of p.colors) {
+        const u = p.colorPhotos[c.name];
+        assert(u && String(u).startsWith("data:image/"), "color photo " + p.name + "/" + c.name);
+      }
+      assert.strictEqual(p.variants.length, p.sizes.length * p.colors.length, "variant matrix " + p.name);
+    }
+    assert.strictEqual(boot.products.filter((p) => p.featured).length, 8, "8 featured products");
+    const emerald = boot.products.find((p) => p.name === "Dress Satin Emerald");
+    assert(emerald, "Dress Satin Emerald present");
+    assert(
+      emerald.variants.filter((v) => v.color === "Hitam").every((v) => v.stock === 0),
+      "Emerald/Hitam is the out-of-stock variant"
+    );
+    assert(
+      emerald.variants.filter((v) => v.color === "Emerald").every((v) => v.stock > 0),
+      "Emerald/Emerald in stock"
+    );
+  });
+
+  /* ---------- registration + OTP ---------- */
+  const email1 = "pembeli.satu@example.com";
+  await t("register/start creates OTP row and emails a 6-digit code", async () => {
+    const before = sentEmails.length;
+    const res = await call("POST", "/api/auth/register/start", {
+      name: "Pembeli Satu",
+      phone: "0812-3456-7890",
+      email: email1,
+      password: "rahasia1",
+    });
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    assert.strictEqual(sentEmails.length, before + 1);
+    const { payload } = lastOtpCode();
+    assert.deepStrictEqual(payload.to, [email1]);
+    const otps = await db.get("otp_codes");
+    assert.strictEqual(otps.length, 1);
+    assert.strictEqual(otps[0].type, "register");
+    assert.strictEqual(otps[0].attempts, 0);
+    assert(!JSON.stringify(otps).includes("rahasia1"), "OTP payload must not hold the raw password");
+  });
+
+  await t("register/verify with wrong code fails and counts the attempt", async () => {
+    const { code } = lastOtpCode();
+    const wrong = code === "000000" ? "111111" : "000000";
+    const res = await call("POST", "/api/auth/register/verify", {
+      email: email1,
+      code: wrong,
+    });
+    assert.strictEqual(res.code, 400);
+    assert(/Kode salah/.test(res.body.error), res.body.error);
+    const otps = await db.get("otp_codes");
+    assert.strictEqual(otps[0].attempts, 1);
+    // No buyer created yet
+    const buyers = await db.get("buyers");
+    assert.strictEqual((buyers || []).length, 0);
+  });
+
+  let token1;
+  await t("register/verify with right code creates buyer + hashed session", async () => {
+    const { code } = lastOtpCode();
+    const res = await call("POST", "/api/auth/register/verify", {
+      email: email1,
+      code,
+    });
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    token1 = res.body.token;
+    assert(token1 && token1.length === 64);
+    assert.strictEqual(res.body.buyer.email, email1);
+    assert.strictEqual(res.body.buyer.passHash, undefined);
+    const buyers = await db.get("buyers");
+    assert.strictEqual(buyers.length, 1);
+    assert(buyers[0].passHash.includes(":"), "password must be scrypt salt:hash");
+    assert(!buyers[0].passHash.includes("rahasia1"));
+    const sessions = await db.get("sessions");
+    assert.strictEqual(sessions.length, 1);
+    assert(!JSON.stringify(sessions).includes(token1), "raw token must never be stored");
+    const otps = await db.get("otp_codes");
+    assert.strictEqual(otps.length, 0, "OTP must be consumed");
+  });
+
+  await t("duplicate email registration is rejected", async () => {
+    const res = await call("POST", "/api/auth/register/start", {
+      name: "Dupe",
+      phone: "081200000000",
+      email: email1,
+      password: "rahasia1",
+    });
+    assert.strictEqual(res.code, 400);
+    assert(/sudah terdaftar/.test(res.body.error));
+  });
+
+  /* ---------- login lockout ---------- */
+  await t("login locks the account after 5 failures (15-min lock)", async () => {
+    for (let i = 0; i < 5; i++) {
+      const res = await call("POST", "/api/auth/login", {
+        email: email1,
+        password: "salah-terus",
+      });
+      assert.strictEqual(res.code, 401, "attempt " + (i + 1));
+    }
+    const locked = await call("POST", "/api/auth/login", {
+      email: email1,
+      password: "rahasia1", // correct password, but locked
+    });
+    assert.strictEqual(locked.code, 423, JSON.stringify(locked.body));
+    const buyers = await db.get("buyers");
+    assert(buyers[0].lockedUntil > Date.now(), "lockedUntil must be in the future");
+    assert(buyers[0].lockedUntil <= Date.now() + 15 * 60 * 1000 + 5000);
+  });
+
+  /* ---------- second buyer for order flows ---------- */
+  const email2 = "pembeli.dua@example.com";
+  let token2, buyer2Id;
+  await t("second buyer registers and logs in cleanly", async () => {
+    await call("POST", "/api/auth/register/start", {
+      name: "Pembeli Dua",
+      phone: "0857-1111-2222",
+      email: email2,
+      password: "rahasia2",
+    });
+    const { code } = lastOtpCode();
+    const v = await call("POST", "/api/auth/register/verify", { email: email2, code });
+    assert.strictEqual(v.code, 200);
+    buyer2Id = v.body.buyer.id;
+    const l = await call("POST", "/api/auth/login", {
+      email: email2,
+      password: "rahasia2",
+    });
+    assert.strictEqual(l.code, 200);
+    token2 = l.body.token;
+    const me = await call("GET", "/api/auth/me", undefined, bearer(token2));
+    assert.strictEqual(me.code, 200);
+    assert.strictEqual(me.body.buyer.id, buyer2Id);
+  });
+
+  /* ---------- orders/create: totals, ongkir, stock ---------- */
+  let order1;
+  await t("orders/create recomputes totals + ongkir (Jawa Barat) and decrements variant stock", async () => {
+    const before = boot.products[0].variants.find(
+      (v) => v.size === "M" && v.color === "Rust"
+    ).stock;
+    assert.strictEqual(before, 9, "seed: M/Rust stock of product 1 (Edisi base 9)");
+    const res = await call(
+      "POST",
+      "/api/orders/create",
+      {
+        name: "Pembeli Dua",
+        phone: "0857-1111-2222",
+        email: email2,
+        province: "Jawa Barat",
+        city: "Kota Bandung",
+        district: "Coblong",
+        address: "Jl. Dago No. 1",
+        postal: "40135",
+        paymentMethod: "transfer",
+        courier: "jne",
+        items: [{ productId: 1, size: "M", color: "Rust", qty: 1, price: 1 /* bogus client price, must be ignored */ }],
+      },
+      bearer(token2)
+    );
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    order1 = res.body.order;
+    assert.strictEqual(order1.subtotal, 189000, "server catalog price, not client price");
+    assert.strictEqual(order1.shippingCost, 10000, "JNE Jawa 10.000/kg, 500g -> 1kg");
+    assert.strictEqual(order1.total, 199000);
+    assert.strictEqual(order1.freeShipping, false);
+    assert.strictEqual(order1.buyerId, buyer2Id);
+    assert.strictEqual(order1.paymentStatus, "belum_bayar");
+    const after = res.body.products[0].variants.find(
+      (v) => v.size === "M" && v.color === "Rust"
+    ).stock;
+    assert.strictEqual(after, 8, "variant stock decremented");
+  });
+
+  await t("orders/create grants free shipping at/above the threshold", async () => {
+    const res = await call("POST", "/api/orders/create", {
+      name: "Tamu",
+      phone: "089900001111",
+      email: "",
+      province: "Jawa Barat",
+      city: "Kota Bandung",
+      district: "Coblong",
+      address: "Jl. Tamu No. 2",
+      postal: "40135",
+      paymentMethod: "cod",
+      courier: "jnt",
+      items: [{ productId: 1, size: "S", color: "Rust", qty: 2 }],
+    });
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.order.subtotal, 378000);
+    assert.strictEqual(res.body.order.freeShipping, true);
+    assert.strictEqual(res.body.order.shippingCost, 0);
+    assert.strictEqual(res.body.order.total, 378000);
+    assert.strictEqual(res.body.order.paymentStatus, "bayar_di_tempat");
+    assert.strictEqual(res.body.order.buyerId, null, "guest order");
+    var guestOrder = res.body.order;
+    // guest order gets claimed by phone when the matching account asks
+    const reg = await call("POST", "/api/auth/register/start", {
+      name: "Tamu Jadi Akun",
+      phone: "0899-0000-1111",
+      email: "tamu@example.com",
+      password: "rahasia3",
+    });
+    assert.strictEqual(reg.code, 200);
+    const { code } = lastOtpCode();
+    const v = await call("POST", "/api/auth/register/verify", {
+      email: "tamu@example.com",
+      code,
+    });
+    assert.strictEqual(v.code, 200);
+    const mine = await call("GET", "/api/orders/mine", undefined, bearer(v.body.token));
+    assert.strictEqual(mine.code, 200);
+    assert(
+      mine.body.orders.some((o) => o.id === guestOrder.id && o.buyerId === v.body.buyer.id),
+      "guest order must be claimed by phone match"
+    );
+  });
+
+  await t("orders/create rejects qty above variant stock", async () => {
+    const res = await call("POST", "/api/orders/create", {
+      name: "X",
+      phone: "081200001111",
+      email: "",
+      province: "Jawa Barat",
+      city: "Kota Bandung",
+      district: "Coblong",
+      address: "Jl. X",
+      postal: "",
+      paymentMethod: "dana",
+      courier: "jne",
+      items: [{ productId: 1, size: "M", color: "Rust", qty: 99 }],
+    });
+    assert.strictEqual(res.code, 400);
+    assert(/Stok/.test(res.body.error));
+  });
+
+  await t("orders/create rejects the out-of-stock variant (Emerald/Hitam)", async () => {
+    const res = await call("POST", "/api/orders/create", {
+      name: "X",
+      phone: "081200001111",
+      email: "",
+      province: "Jawa Barat",
+      city: "Kota Bandung",
+      district: "Coblong",
+      address: "Jl. X",
+      postal: "",
+      paymentMethod: "dana",
+      courier: "jne",
+      items: [{ productId: 8, size: "M", color: "Hitam", qty: 1 }],
+    });
+    assert.strictEqual(res.code, 400);
+    assert(/Stok/.test(res.body.error), res.body.error);
+  });
+
+  await t("orders/mine returns the buyer's own orders only", async () => {
+    const res = await call("GET", "/api/orders/mine", undefined, bearer(token2));
+    assert.strictEqual(res.code, 200);
+    assert.strictEqual(res.body.orders.length, 1);
+    assert.strictEqual(res.body.orders[0].id, order1.id);
+  });
+
+  /* ---------- track: no leak on phone mismatch ---------- */
+  await t("orders/track with wrong phone returns found:false and no data", async () => {
+    const res = await call("POST", "/api/orders/track", {
+      number: order1.number,
+      phone: "080000000000",
+    });
+    assert.strictEqual(res.code, 200);
+    assert.strictEqual(res.body.found, false);
+    assert.strictEqual(res.body.order, undefined);
+  });
+
+  await t("orders/track with the checkout phone finds the order", async () => {
+    const res = await call("POST", "/api/orders/track", {
+      number: order1.number.toLowerCase(),
+      phone: "+62 857-1111-2222",
+    });
+    assert.strictEqual(res.code, 200);
+    assert.strictEqual(res.body.found, true);
+    assert.strictEqual(res.body.order.id, order1.id);
+  });
+
+  /* ---------- admin: PIN gate + resi enforcement ---------- */
+  await t("admin endpoints reject a wrong PIN", async () => {
+    const res = await call("GET", "/api/admin/state", undefined, {
+      "x-admin-pin": "bukan-pin",
+    });
+    assert.strictEqual(res.code, 401);
+  });
+
+  await t("admin order-status to Dikirim without resi is rejected; with resi succeeds", async () => {
+    const noResi = await call(
+      "POST",
+      "/api/admin/order-status",
+      { orderId: order1.id, status: "dikirim" },
+      adminHeaders()
+    );
+    assert.strictEqual(noResi.code, 400, JSON.stringify(noResi.body));
+    assert(/resi/i.test(noResi.body.error));
+
+    const withResi = await call(
+      "POST",
+      "/api/admin/order-status",
+      { orderId: order1.id, status: "dikirim", resi: "JNE123456789" },
+      adminHeaders()
+    );
+    assert.strictEqual(withResi.code, 200, JSON.stringify(withResi.body));
+    assert.strictEqual(withResi.body.order.status, "dikirim");
+    assert.strictEqual(withResi.body.order.resi, "JNE123456789");
+
+    const state = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(state.code, 200);
+    assert.strictEqual(state.body.buyers.length, 3);
+    assert(state.body.buyers.every((b) => b.passHash === undefined));
+    const b2 = state.body.buyers.find((b) => b.id === buyer2Id);
+    assert.strictEqual(b2.orderCount, 1);
+  });
+
+  /* ---------- proof + rating ---------- */
+  await t("orders/proof uploads and flips status to menunggu_verifikasi", async () => {
+    const proof =
+      "data:image/png;base64," + Buffer.from("fake-png-bytes").toString("base64");
+    const res = await call(
+      "POST",
+      "/api/orders/proof",
+      { orderId: order1.id, proof },
+      bearer(token2)
+    );
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.order.paymentStatus, "menunggu_verifikasi");
+    const bad = await call("POST", "/api/orders/proof", {
+      orderId: order1.id,
+      phone: "080000000000",
+      proof,
+    });
+    assert.strictEqual(bad.code, 403, "stranger phone must not upload proof");
+  });
+
+  await t("orders/rate works once per product after Selesai", async () => {
+    const done = await call(
+      "POST",
+      "/api/admin/order-status",
+      { orderId: order1.id, status: "selesai" },
+      adminHeaders()
+    );
+    assert.strictEqual(done.code, 200);
+    const r1 = await call(
+      "POST",
+      "/api/orders/rate",
+      { orderId: order1.id, productId: 1, stars: 5, comment: "Bagus!" },
+      bearer(token2)
+    );
+    assert.strictEqual(r1.code, 200, JSON.stringify(r1.body));
+    assert.strictEqual(r1.body.ratings.length, 1);
+    const r2 = await call(
+      "POST",
+      "/api/orders/rate",
+      { orderId: order1.id, productId: 1, stars: 1, comment: "dobel" },
+      bearer(token2)
+    );
+    assert.strictEqual(r2.code, 400, "second rating for same product/order must fail");
+  });
+
+  /* ---------- forgot password: sessions invalidated ---------- */
+  await t("forgot/verify resets the password and kills prior sessions", async () => {
+    const start = await call("POST", "/api/auth/forgot/start", { email: email2 });
+    assert.strictEqual(start.code, 200, JSON.stringify(start.body));
+    const { code } = lastOtpCode();
+    const v = await call("POST", "/api/auth/forgot/verify", {
+      email: email2,
+      code,
+      newPassword: "rahasia-baru",
+    });
+    assert.strictEqual(v.code, 200, JSON.stringify(v.body));
+    const meOld = await call("GET", "/api/auth/me", undefined, bearer(token2));
+    assert.strictEqual(meOld.code, 401, "old session must be dead after reset");
+    const login = await call("POST", "/api/auth/login", {
+      email: email2,
+      password: "rahasia-baru",
+    });
+    assert.strictEqual(login.code, 200);
+  });
+
+  /* ---------- admin security: change PIN + recovery email ---------- */
+  await t("admin change-pin: env PIN works until a custom PIN is set", async () => {
+    const st = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(st.code, 200, JSON.stringify(st.body));
+    assert.strictEqual(st.body.adminEmail, "kasepfajar888@gmail.com");
+    assert.strictEqual(st.body.pinCustom, false);
+
+    const short = await call("POST", "/api/admin/change-pin",
+      { currentPin: process.env.ADMIN_PIN, newPin: "123" }, adminHeaders());
+    assert.strictEqual(short.code, 400);
+
+    const wrongCur = await call("POST", "/api/admin/change-pin",
+      { currentPin: "bukan-pin", newPin: "pin-baru-123" }, adminHeaders());
+    assert.strictEqual(wrongCur.code, 400);
+    assert(/PIN saat ini salah/.test(wrongCur.body.error), wrongCur.body.error);
+
+    const ok = await call("POST", "/api/admin/change-pin",
+      { currentPin: process.env.ADMIN_PIN, newPin: "pin-baru-123", email: "pemilik@laras.id" },
+      adminHeaders());
+    assert.strictEqual(ok.code, 200, JSON.stringify(ok.body));
+    assert.strictEqual(ok.body.adminEmail, "pemilik@laras.id");
+    assert.strictEqual(ok.body.pinCustom, true);
+
+    const oldPin = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(oldPin.code, 401, "env PIN must stop working after change");
+    const newPin = await call("GET", "/api/admin/state", undefined, { "x-admin-pin": "pin-baru-123" });
+    assert.strictEqual(newPin.code, 200, "custom PIN must work");
+  });
+
+  /* ---------- admin forgot PIN: OTP to owner email ---------- */
+  await t("admin forgot: OTP resets the admin PIN", async () => {
+    const wrongMail = await call("POST", "/api/admin/forgot/start", { email: "orang@lain.id" });
+    assert.strictEqual(wrongMail.code, 404);
+
+    const start = await call("POST", "/api/admin/forgot/start", { email: "pemilik@laras.id" });
+    assert.strictEqual(start.code, 200, JSON.stringify(start.body));
+    const { code } = lastOtpCode();
+
+    const bad = await call("POST", "/api/admin/forgot/verify",
+      { email: "pemilik@laras.id", code: "000000", newPin: "pin-final-456" });
+    assert.strictEqual(bad.code, 400);
+    assert(/Kode salah/.test(bad.body.error), bad.body.error);
+
+    const v = await call("POST", "/api/admin/forgot/verify",
+      { email: "pemilik@laras.id", code, newPin: "pin-final-456" });
+    assert.strictEqual(v.code, 200, JSON.stringify(v.body));
+
+    const prev = await call("GET", "/api/admin/state", undefined, { "x-admin-pin": "pin-baru-123" });
+    assert.strictEqual(prev.code, 401, "previous PIN must be dead after reset");
+    const now = await call("GET", "/api/admin/state", undefined, { "x-admin-pin": "pin-final-456" });
+    assert.strictEqual(now.code, 200, "reset PIN must work");
+  });
+
+  /* ---------- single-function dispatch via __p (vercel.json rewrites) ---------- */
+  await t("rewrite dispatch: /api/index.js?__p=<path> routes correctly", async () => {
+    const res = await call("GET", "/api/index.js?__p=/api/bootstrap");
+    assert.strictEqual(res.code, 200, JSON.stringify(res.body));
+    assert(Array.isArray(res.body.products) && res.body.products.length === 12);
+  });
+
+  console.log("\nAll " + passed + " test groups passed.");
+})().catch(() => {
+  console.error("\nTest run aborted.");
+  process.exit(1);
+});

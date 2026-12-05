@@ -1,0 +1,936 @@
+"use strict";
+/* LARAS production API — single router used by every endpoint file.
+ * Plain Node handlers (Vercel serverless compatible, no framework).
+ *
+ * Secrets come from env only: RESEND_API_KEY, ADMIN_PIN, DATABASE_URL.
+ * Passwords: scrypt hash+salt. Session tokens + OTP codes: stored hashed.
+ */
+const crypto = require("crypto");
+const db = require("./db");
+const store = require("./store");
+const auth = require("./auth");
+const mail = require("./mail");
+const shipping = require("./shipping");
+
+const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
+const OTP_TTL = 10 * 60 * 1000; // 10 minutes
+const OTP_MAX_ATTEMPTS = 5;
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_PROOF_CHARS = 2100000; // ~1.5 MB image as data URL
+const PAY_METHODS = ["transfer", "dana", "ovo", "gopay", "qris", "cod", "ewallet"];
+const ORDER_STATUSES = ["baru", "diproses", "dikirim", "selesai", "batal"];
+
+/* ---------------- HTTP plumbing ---------------- */
+
+function send(res, code, obj) {
+  if (typeof res.status === "function" && typeof res.json === "function") {
+    return res.status(code).json(obj);
+  }
+  res.writeHead(code, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(obj));
+}
+
+async function readBody(req) {
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === "object") return req.body;
+    if (typeof req.body === "string" && req.body.length) {
+      try {
+        return JSON.parse(req.body);
+      } catch (_) {
+        return {};
+      }
+    }
+    return {};
+  }
+  return new Promise((resolve) => {
+    let data = "";
+    req.on("data", (c) => {
+      data += c;
+      if (data.length > 4 * 1024 * 1024) req.destroy();
+    });
+    req.on("end", () => {
+      if (!data) return resolve({});
+      try {
+        resolve(JSON.parse(data));
+      } catch (_) {
+        resolve({});
+      }
+    });
+    req.on("error", () => resolve({}));
+  });
+}
+
+function bearerToken(req) {
+  const h = (req.headers && (req.headers.authorization || req.headers.Authorization)) || "";
+  const m = /^Bearer\s+(.+)$/i.exec(String(h));
+  return m ? m[1].trim() : null;
+}
+
+function fail(res, code, message) {
+  return send(res, code, { ok: false, error: message });
+}
+
+/* ---------------- session helpers ---------------- */
+
+function findSession(state, req) {
+  const token = bearerToken(req);
+  if (!token) return null;
+  const hash = auth.hashToken(token);
+  const now = Date.now();
+  const s = state.sessions.find((x) => x.tokenHash === hash && x.expiresAt > now);
+  if (!s) return null;
+  const buyer = state.buyers.find((b) => b.id === s.buyerId) || null;
+  return buyer ? { session: s, buyer: buyer, token: token } : null;
+}
+
+function createSession(state, buyerId) {
+  const token = auth.newSessionToken();
+  const now = Date.now();
+  state.sessions = state.sessions.filter((s) => s.expiresAt > now);
+  state.sessions.push({
+    tokenHash: auth.hashToken(token),
+    buyerId: buyerId,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL,
+  });
+  return token;
+}
+
+/* ---------------- OTP helpers ---------------- */
+
+async function issueOtp(state, storeApi, type, email, payload) {
+  const code = auth.newOtpCode();
+  // Send first; only persist the code if the email actually went out.
+  await mail.sendOtpEmail(email, code);
+  const now = Date.now();
+  state.otpCodes = state.otpCodes.filter(
+    (o) => o.expiresAt > now && !(o.type === type && o.email === email)
+  );
+  state.otpCodes.push({
+    id: now + "-" + crypto.randomInt(0, 1000000),
+    type: type,
+    email: email,
+    codeHash: auth.hashOtp(code, email),
+    payload: payload || {},
+    attempts: 0,
+    createdAt: now,
+    expiresAt: now + OTP_TTL,
+  });
+  await storeApi.set(store.KEYS.otpCodes, state.otpCodes);
+}
+
+/* Returns { otp } or { error } — increments attempts on a wrong code. */
+function checkOtp(state, type, email, code) {
+  const now = Date.now();
+  const otp = state.otpCodes.find((o) => o.type === type && o.email === email);
+  if (!otp) return { error: "Kode tidak ditemukan — minta kode baru ya." };
+  if (otp.expiresAt <= now) return { error: "Kode sudah kedaluwarsa — minta kode baru ya.", burn: otp };
+  if (otp.attempts >= OTP_MAX_ATTEMPTS)
+    return { error: "Terlalu banyak salah — minta kode baru ya.", burn: otp };
+  if (!auth.otpMatches(code, email, otp.codeHash)) {
+    otp.attempts++;
+    return {
+      error: "Kode salah. Sisa percobaan: " + Math.max(0, OTP_MAX_ATTEMPTS - otp.attempts) + ".",
+      saveAttempts: true,
+    };
+  }
+  return { otp: otp };
+}
+
+/* ---------------- admin guard ---------------- */
+
+function givenPin(req) {
+  return (req.headers && (req.headers["x-admin-pin"] || req.headers["X-Admin-Pin"])) || "";
+}
+
+/* The effective admin PIN: a custom PIN set by the owner (stored hashed in
+ * settings_admin) wins; otherwise the ADMIN_PIN env var is the fallback. */
+async function adminPinOk(state, given) {
+  given = String(given || "");
+  if (state.adminCfg && state.adminCfg.pinHash)
+    return auth.verifyPassword(given, state.adminCfg.pinHash);
+  const pin = process.env.ADMIN_PIN;
+  if (!pin) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(String(pin));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/* ---------------- endpoint implementations ---------------- */
+
+async function epBootstrap(req, res) {
+  const state = await store.ensureSeeded(db);
+  return send(res, 200, {
+    ok: true,
+    products: state.products,
+    ratings: state.ratings,
+    shipCfg: state.shipCfg,
+    payCfg: state.payCfg,
+  });
+}
+
+async function epRegisterStart(req, res, body) {
+  const name = String(body.name || "").trim();
+  const phone = String(body.phone || "").trim();
+  const email = String(body.email || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  if (!name || !phone || !email || password.length < 6)
+    return fail(res, 400, "Isi nama, HP, email, dan password minimal 6 karakter ya.");
+  const passHash = await auth.hashPassword(password);
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      if (state.buyers.find((b) => b.email === email))
+        throw { httpError: [400, "Email ini sudah terdaftar — silakan masuk."] };
+      await issueOtp(state, s, "register", email, {
+        name: name,
+        phone: phone,
+        passHash: passHash,
+      });
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    // Resend failure: code was never persisted (burned) — generic error.
+    return fail(res, 502, "Gagal mengirim kode, coba lagi");
+  }
+  return send(res, 200, { ok: true });
+}
+
+async function epRegisterVerify(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").trim();
+  let out = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const chk = checkOtp(state, "register", email, code);
+      if (chk.error) {
+        if (chk.saveAttempts) await s.set(store.KEYS.otpCodes, state.otpCodes);
+        if (chk.burn) {
+          state.otpCodes = state.otpCodes.filter((o) => o !== chk.burn);
+          await s.set(store.KEYS.otpCodes, state.otpCodes);
+        }
+        throw { httpError: [400, chk.error] };
+      }
+      const pl = chk.otp.payload || {};
+      if (state.buyers.find((b) => b.email === email))
+        throw { httpError: [400, "Email ini sudah terdaftar — silakan masuk."] };
+      const buyer = {
+        id: Date.now() * 1000 + crypto.randomInt(0, 1000),
+        name: pl.name || "",
+        phone: pl.phone || "",
+        email: email,
+        passHash: pl.passHash,
+        address: "",
+        city: "",
+        province: "",
+        district: "",
+        postal: "",
+        failedLogins: 0,
+        lockedUntil: 0,
+        createdAt: Date.now(),
+      };
+      state.buyers.push(buyer);
+      state.otpCodes = state.otpCodes.filter((o) => o !== chk.otp);
+      const token = createSession(state, buyer.id);
+      await s.set(store.KEYS.buyers, state.buyers);
+      await s.set(store.KEYS.otpCodes, state.otpCodes);
+      await s.set(store.KEYS.sessions, state.sessions);
+      out = { token: token, buyer: store.publicBuyer(buyer) };
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true, token: out.token, buyer: out.buyer });
+}
+
+async function epLogin(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  let out = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const buyer = state.buyers.find((b) => b.email === email);
+      if (!buyer) throw { httpError: [401, "Email atau password salah."] };
+      const now = Date.now();
+      if (buyer.lockedUntil && buyer.lockedUntil > now)
+        throw {
+          httpError: [
+            423,
+            "Akun terkunci sementara karena terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit.",
+          ],
+        };
+      const okPw = await auth.verifyPassword(password, buyer.passHash);
+      if (!okPw) {
+        buyer.failedLogins = (buyer.failedLogins || 0) + 1;
+        if (buyer.failedLogins >= LOGIN_MAX_FAILS) {
+          buyer.lockedUntil = now + LOGIN_LOCK_MS;
+          buyer.failedLogins = 0;
+        }
+        await s.set(store.KEYS.buyers, state.buyers);
+        throw { httpError: [401, "Email atau password salah."] };
+      }
+      buyer.failedLogins = 0;
+      buyer.lockedUntil = 0;
+      const token = createSession(state, buyer.id);
+      await s.set(store.KEYS.buyers, state.buyers);
+      await s.set(store.KEYS.sessions, state.sessions);
+      out = { token: token, buyer: store.publicBuyer(buyer) };
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true, token: out.token, buyer: out.buyer });
+}
+
+async function epLogout(req, res) {
+  const token = bearerToken(req);
+  if (token) {
+    const hash = auth.hashToken(token);
+    await db.tx(async (s) => {
+      const sessions = (await s.get(store.KEYS.sessions)) || [];
+      await s.set(
+        store.KEYS.sessions,
+        sessions.filter((x) => x.tokenHash !== hash)
+      );
+    });
+  }
+  return send(res, 200, { ok: true });
+}
+
+async function withSession(req, res, fn) {
+  let out = null;
+  await db.tx(async (s) => {
+    const state = await store.ensureSeeded(s);
+    const ctx = findSession(state, req);
+    if (!ctx) throw { httpError: [401, "Sesi tidak ditemukan — silakan masuk lagi."] };
+    out = await fn(state, s, ctx);
+  });
+  return out;
+}
+
+async function epMe(req, res) {
+  try {
+    const out = await withSession(req, res, async (state, s, ctx) => {
+      return { buyer: store.publicBuyer(ctx.buyer) };
+    });
+    return send(res, 200, { ok: true, buyer: out.buyer });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+}
+
+async function epProfileUpdate(req, res, body) {
+  try {
+    const out = await withSession(req, res, async (state, s, ctx) => {
+      const b = ctx.buyer;
+      const name = String(body.name || "").trim();
+      const phone = String(body.phone || "").trim();
+      if (name) b.name = name;
+      if (phone) b.phone = phone;
+      ["province", "city", "district", "address", "postal"].forEach((k) => {
+        if (body[k] !== undefined) b[k] = String(body[k] || "").trim();
+      });
+      await s.set(store.KEYS.buyers, state.buyers);
+      return { buyer: store.publicBuyer(b) };
+    });
+    return send(res, 200, { ok: true, buyer: out.buyer });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+}
+
+async function epPasswordChange(req, res, body) {
+  try {
+    await withSession(req, res, async (state, s, ctx) => {
+      const oldPw = String(body.oldPassword || "");
+      const newPw = String(body.newPassword || "");
+      const okPw = await auth.verifyPassword(oldPw, ctx.buyer.passHash);
+      if (!okPw) throw { httpError: [400, "Password lama salah."] };
+      if (newPw.length < 6) throw { httpError: [400, "Password baru minimal 6 karakter."] };
+      ctx.buyer.passHash = await auth.hashPassword(newPw);
+      await s.set(store.KEYS.buyers, state.buyers);
+      return {};
+    });
+    return send(res, 200, { ok: true });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+}
+
+async function epForgotStart(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const buyer = state.buyers.find((b) => b.email === email);
+      if (!buyer) throw { httpError: [404, "Email tidak ditemukan."] };
+      await issueOtp(state, s, "forgot", email, { buyerId: buyer.id });
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    return fail(res, 502, "Gagal mengirim kode, coba lagi");
+  }
+  return send(res, 200, { ok: true });
+}
+
+async function epForgotVerify(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").trim();
+  const newPw = String(body.newPassword || "");
+  if (newPw.length < 6) return fail(res, 400, "Password minimal 6 karakter.");
+  const newHash = await auth.hashPassword(newPw);
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const chk = checkOtp(state, "forgot", email, code);
+      if (chk.error) {
+        if (chk.saveAttempts) await s.set(store.KEYS.otpCodes, state.otpCodes);
+        if (chk.burn) {
+          state.otpCodes = state.otpCodes.filter((o) => o !== chk.burn);
+          await s.set(store.KEYS.otpCodes, state.otpCodes);
+        }
+        throw { httpError: [400, chk.error] };
+      }
+      const buyer = state.buyers.find((b) => b.id === (chk.otp.payload || {}).buyerId);
+      if (!buyer) throw { httpError: [404, "Akun tidak ditemukan."] };
+      buyer.passHash = newHash;
+      buyer.failedLogins = 0;
+      buyer.lockedUntil = 0;
+      // Reset invalidates ALL prior sessions of this buyer.
+      state.sessions = state.sessions.filter((x) => x.buyerId !== buyer.id);
+      state.otpCodes = state.otpCodes.filter((o) => o !== chk.otp);
+      await s.set(store.KEYS.buyers, state.buyers);
+      await s.set(store.KEYS.sessions, state.sessions);
+      await s.set(store.KEYS.otpCodes, state.otpCodes);
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true });
+}
+
+/* ---------------- orders ---------------- */
+
+async function epOrdersCreate(req, res, body) {
+  let out = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const ctx = findSession(state, req); // optional
+      const name = String(body.name || "").trim();
+      const phone = String(body.phone || "").trim();
+      const email = String(body.email || "").trim();
+      const province = String(body.province || "").trim();
+      const city = String(body.city || "").trim();
+      const district = String(body.district || "").trim();
+      const address = String(body.address || "").trim();
+      const postal = String(body.postal || "").trim();
+      const method = String(body.paymentMethod || "");
+      const courier = String(body.courier || "");
+      const itemsIn = Array.isArray(body.items) ? body.items : [];
+      if (!name || !phone)
+        throw { httpError: [400, "Nama penerima dan nomor HP wajib diisi."] };
+      if (!province || !city || !district || !address)
+        throw {
+          httpError: [
+            400,
+            "Alamat belum lengkap — pilih provinsi, kota/kabupaten, kecamatan, dan isi detail jalan ya.",
+          ],
+        };
+      if (PAY_METHODS.indexOf(method) < 0)
+        throw { httpError: [400, "Metode pembayaran tidak dikenal."] };
+      if (!itemsIn.length) throw { httpError: [400, "Keranjang masih kosong."] };
+
+      // Recompute everything from the server catalog — client prices ignored.
+      const priced = [];
+      for (const it of itemsIn) {
+        const p = state.products.find((x) => x.id === Number(it.productId));
+        if (!p) throw { httpError: [400, "Produk tidak ditemukan."] };
+        const qty = Math.max(1, Math.floor(Number(it.qty) || 0));
+        const v = p.variants.find((x) => x.size === it.size && x.color === it.color);
+        if (!v)
+          throw { httpError: [400, "Varian " + p.name + " (" + it.color + " / " + it.size + ") tidak tersedia."] };
+        if (v.stock < qty)
+          throw {
+            httpError: [
+              400,
+              "Stok " + p.name + " (" + it.color + " / " + it.size + ") tinggal " + v.stock + " — kurangi jumlahnya di keranjang ya.",
+            ],
+          };
+        priced.push({
+          product: p,
+          variant: v,
+          item: {
+            productId: p.id,
+            name: p.name,
+            size: it.size,
+            color: it.color,
+            qty: qty,
+            price: p.price,
+          },
+          weightGrams: p.weightGrams || 500,
+          price: p.price,
+          qty: qty,
+        });
+      }
+      const quote = shipping.quoteShipping(
+        province,
+        priced.map((x) => ({ price: x.price, weightGrams: x.weightGrams, qty: x.qty })),
+        state.shipCfg
+      );
+      if (!quote) throw { httpError: [400, "Provinsi tujuan tidak dikenal."] };
+      const opt = quote.options.find((o) => o.courier === courier);
+      if (!opt) throw { httpError: [400, "Pilih jasa kirim dulu ya."] };
+
+      // Decrement stock (incl. per-variant matrix).
+      priced.forEach((x) => {
+        x.variant.stock -= x.qty;
+      });
+
+      const id = state.seq;
+      state.seq = id + 1;
+      const order = {
+        id: id,
+        number: "LARAS-" + id,
+        name: name,
+        phone: phone,
+        email: email,
+        province: province,
+        city: city,
+        district: district,
+        address: address,
+        postal: postal,
+        items: priced.map((x) => x.item),
+        subtotal: quote.subtotal,
+        courier: opt.courier,
+        courierLabel: opt.label,
+        shippingCost: opt.cost,
+        freeShipping: quote.freeShipping,
+        total: quote.subtotal + opt.cost,
+        paymentMethod: method,
+        paymentStatus: method === "cod" ? "bayar_di_tempat" : "belum_bayar",
+        status: "baru",
+        resi: "",
+        proof: null,
+        buyerId: ctx ? ctx.buyer.id : null,
+        createdAt: Date.now(),
+      };
+      state.orders.unshift(order);
+      await s.set(store.KEYS.products, state.products);
+      await s.set(store.KEYS.orders, state.orders);
+      await s.set(store.KEYS.seq, state.seq);
+      out = { order: order, products: state.products };
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true, order: out.order, products: out.products });
+}
+
+async function epOrdersMine(req, res) {
+  try {
+    const out = await withSession(req, res, async (state, s, ctx) => {
+      const b = ctx.buyer;
+      const ph = store.normPhone(b.phone);
+      let changed = false;
+      // Server-side claim: guest orders whose checkout phone matches the
+      // account phone attach to the account — never orders owned by
+      // another account.
+      state.orders.forEach((o) => {
+        if (
+          (o.buyerId === null || o.buyerId === undefined) &&
+          ph &&
+          store.normPhone(o.phone) === ph
+        ) {
+          o.buyerId = b.id;
+          changed = true;
+        }
+      });
+      if (changed) await s.set(store.KEYS.orders, state.orders);
+      const mine = state.orders.filter(
+        (o) => o.buyerId === b.id || (ph && store.normPhone(o.phone) === ph)
+      );
+      return { orders: mine, buyer: store.publicBuyer(b) };
+    });
+    return send(res, 200, { ok: true, orders: out.orders, buyer: out.buyer });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+}
+
+async function epOrdersTrack(req, res, body) {
+  const state = await store.ensureSeeded(db);
+  const no = String(body.number || "").trim().toUpperCase();
+  const ph = store.normPhone(body.phone || "");
+  const o = state.orders.find(
+    (x) => String(x.number).toUpperCase() === no && store.normPhone(x.phone) === ph
+  );
+  if (!o) return send(res, 200, { ok: true, found: false });
+  return send(res, 200, { ok: true, found: true, order: o });
+}
+
+/* Authorization for proof/rate: session owner OR guest with matching phone. */
+function orderAccess(state, req, body, order) {
+  const ctx = findSession(state, req);
+  if (ctx) {
+    const ph = store.normPhone(ctx.buyer.phone);
+    if (
+      order.buyerId === ctx.buyer.id ||
+      (ph && store.normPhone(order.phone) === ph)
+    )
+      return true;
+  }
+  if (body.phone && store.normPhone(body.phone) === store.normPhone(order.phone))
+    return true;
+  return false;
+}
+
+async function epOrdersProof(req, res, body) {
+  const proof = String(body.proof || "");
+  if (proof.indexOf("data:image/") !== 0)
+    return fail(res, 400, "Format bukti harus berupa foto (JPG, PNG, atau WebP).");
+  if (proof.length > MAX_PROOF_CHARS)
+    return fail(res, 400, "Foto terlalu besar — maksimal sekitar 1,5 MB ya.");
+  let out = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const order = state.orders.find((o) => o.id === Number(body.orderId));
+      if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      if (!orderAccess(state, req, body, order))
+        throw { httpError: [403, "Pesanan ini bukan milikmu."] };
+      order.proof = proof;
+      order.paymentStatus = "menunggu_verifikasi";
+      await s.set(store.KEYS.orders, state.orders);
+      out = { order: order };
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true, order: out.order });
+}
+
+async function epOrdersRate(req, res, body) {
+  const stars = Math.floor(Number(body.stars) || 0);
+  if (stars < 1 || stars > 5) return fail(res, 400, "Pilih bintangnya dulu ya.");
+  let out = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      const order = state.orders.find((o) => o.id === Number(body.orderId));
+      if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      if (!orderAccess(state, req, body, order))
+        throw { httpError: [403, "Pesanan ini bukan milikmu."] };
+      if (order.status !== "selesai")
+        throw { httpError: [400, "Rating cuma bisa dikirim setelah pesanan selesai."] };
+      const pid = Number(body.productId);
+      if (!order.items.find((it) => it.productId === pid))
+        throw { httpError: [400, "Produk ini tidak ada di pesanan tersebut."] };
+      if (state.ratings.find((r) => r.orderId === order.id && r.productId === pid))
+        throw { httpError: [400, "Produk ini sudah kamu rating di pesanan ini."] };
+      state.ratings.push({
+        id: Date.now() * 1000 + crypto.randomInt(0, 1000),
+        orderId: order.id,
+        productId: pid,
+        stars: stars,
+        comment: String(body.comment || "").trim(),
+        buyerName: order.name,
+        createdAt: Date.now(),
+      });
+      await s.set(store.KEYS.ratings, state.ratings);
+      out = { ratings: state.ratings };
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true, ratings: out.ratings });
+}
+
+/* ---------------- admin ---------------- */
+
+/* Throws { httpError } on config/auth failure; otherwise runs fn in a tx. */
+async function adminTx(req, fn) {
+  return db.tx(async (s) => {
+    const state = await store.ensureSeeded(s);
+    if (!process.env.ADMIN_PIN && !(state.adminCfg && state.adminCfg.pinHash))
+      throw { httpError: [500, "PIN admin belum dikonfigurasi di server."] };
+    if (!(await adminPinOk(state, givenPin(req))))
+      throw { httpError: [401, "PIN salah. Coba lagi."] };
+    return fn(state, s);
+  });
+}
+
+function adminCatch(res, e) {
+  if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+  throw e;
+}
+
+async function epAdminState(req, res) {
+  try {
+    const out = await adminTx(req, async (state) => {
+      const buyers = state.buyers.map((b) => {
+        const pub = store.publicBuyer(b);
+        pub.orderCount = state.orders.filter((o) => o.buyerId === b.id).length;
+        return pub;
+      });
+      return {
+        products: state.products,
+        orders: state.orders,
+        buyers: buyers,
+        shipCfg: state.shipCfg,
+        payCfg: state.payCfg,
+        adminEmail: state.adminCfg ? state.adminCfg.email : "",
+        pinCustom: !!(state.adminCfg && state.adminCfg.pinHash),
+      };
+    });
+    return send(res, 200, Object.assign({ ok: true }, out));
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epAdminSaveProducts(req, res, body) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      if (!Array.isArray(body.products))
+        throw { httpError: [400, "Data produk tidak valid."] };
+      await s.set(store.KEYS.products, body.products);
+      return { products: body.products };
+    });
+    return send(res, 200, { ok: true, products: out.products });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epAdminSaveSettings(req, res, body) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      if (body.shipCfg && typeof body.shipCfg === "object") {
+        state.shipCfg = body.shipCfg;
+        await s.set(store.KEYS.ship, state.shipCfg);
+      }
+      if (body.payCfg && typeof body.payCfg === "object") {
+        state.payCfg = body.payCfg;
+        await s.set(store.KEYS.pay, state.payCfg);
+      }
+      return { shipCfg: state.shipCfg, payCfg: state.payCfg };
+    });
+    return send(res, 200, Object.assign({ ok: true }, out));
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epAdminOrderStatus(req, res, body) {
+  const status = String(body.status || "");
+  if (ORDER_STATUSES.indexOf(status) < 0) return fail(res, 400, "Status tidak dikenal.");
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      const order = state.orders.find((o) => o.id === Number(body.orderId));
+      if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      const resiIn = body.resi !== undefined ? String(body.resi || "").trim() : "";
+      const effectiveResi = resiIn || order.resi || "";
+      if (status === "dikirim" && !effectiveResi)
+        throw {
+          httpError: [400, "Isi nomor resi dulu sebelum ubah status ke Dikirim ya."],
+        };
+      if (resiIn) order.resi = resiIn;
+      order.status = status;
+      await s.set(store.KEYS.orders, state.orders);
+      return { order: order };
+    });
+    return send(res, 200, { ok: true, order: out.order });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epAdminVerifyPayment(req, res, body) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      const order = state.orders.find((o) => o.id === Number(body.orderId));
+      if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      if (body.ok) {
+        order.paymentStatus = "dibayar";
+      } else {
+        order.paymentStatus = "belum_bayar";
+        order.proof = null;
+      }
+      await s.set(store.KEYS.orders, state.orders);
+      return { order: order };
+    });
+    return send(res, 200, { ok: true, order: out.order });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epAdminResetBuyer(req, res, body) {
+  const password = String(body.password || "");
+  if (password.length < 6) return fail(res, 400, "Password baru minimal 6 karakter.");
+  const newHash = await auth.hashPassword(password);
+  try {
+    await adminTx(req, async (state, s) => {
+      const buyer = state.buyers.find((b) => b.id === Number(body.buyerId));
+      if (!buyer) throw { httpError: [404, "Akun tidak ditemukan."] };
+      buyer.passHash = newHash;
+      await s.set(store.KEYS.buyers, state.buyers);
+      return {};
+    });
+    return send(res, 200, { ok: true });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+/* ---------------- router ---------------- */
+
+/* Owner changes the admin PIN and/or the recovery email. Changing the PIN
+ * requires re-typing the current PIN in the body (on top of the header). */
+async function epAdminChangePin(req, res, body) {
+  const newPin = String(body.newPin || "");
+  const email = String(body.email || "").trim().toLowerCase();
+  if (newPin && newPin.length < 6)
+    return fail(res, 400, "PIN baru minimal 6 karakter.");
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+    return fail(res, 400, "Format email pemilik tidak valid.");
+  if (!newPin && !email)
+    return fail(res, 400, "Tidak ada perubahan yang disimpan.");
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      if (newPin) {
+        if (!(await adminPinOk(state, String(body.currentPin || ""))))
+          throw { httpError: [400, "PIN saat ini salah."] };
+        state.adminCfg.pinHash = await auth.hashPassword(newPin);
+      }
+      if (email) state.adminCfg.email = email;
+      await s.set(store.KEYS.admin, state.adminCfg);
+      return {
+        adminEmail: state.adminCfg.email,
+        pinCustom: !!state.adminCfg.pinHash,
+      };
+    });
+    return send(res, 200, Object.assign({ ok: true }, out));
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+/* Forgot-PIN for the owner: OTP to the owner email on file, then set a new
+ * PIN. The new PIN is stored hashed and replaces the env fallback. */
+async function epAdminForgotStart(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      if (!state.adminCfg || state.adminCfg.email !== email)
+        throw { httpError: [404, "Email itu bukan email pemilik toko."] };
+      await issueOtp(state, s, "admin_reset", email, {});
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    return fail(res, 502, "Gagal mengirim kode, coba lagi");
+  }
+  return send(res, 200, { ok: true });
+}
+
+async function epAdminForgotVerify(req, res, body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").trim();
+  const newPin = String(body.newPin || "");
+  if (newPin.length < 6) return fail(res, 400, "PIN baru minimal 6 karakter.");
+  const newHash = await auth.hashPassword(newPin);
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      if (!state.adminCfg || state.adminCfg.email !== email)
+        throw { httpError: [404, "Email itu bukan email pemilik toko."] };
+      const chk = checkOtp(state, "admin_reset", email, code);
+      if (chk.error) {
+        if (chk.saveAttempts) await s.set(store.KEYS.otpCodes, state.otpCodes);
+        if (chk.burn) {
+          state.otpCodes = state.otpCodes.filter((o) => o !== chk.burn);
+          await s.set(store.KEYS.otpCodes, state.otpCodes);
+        }
+        throw { httpError: [400, chk.error] };
+      }
+      state.adminCfg.pinHash = newHash;
+      state.otpCodes = state.otpCodes.filter((o) => o !== chk.otp);
+      await s.set(store.KEYS.admin, state.adminCfg);
+      await s.set(store.KEYS.otpCodes, state.otpCodes);
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    throw e;
+  }
+  return send(res, 200, { ok: true });
+}
+
+const ROUTES = {
+  "GET /api/bootstrap": epBootstrap,
+  "POST /api/bootstrap": epBootstrap,
+  "POST /api/auth/register/start": epRegisterStart,
+  "POST /api/auth/register/verify": epRegisterVerify,
+  "POST /api/auth/login": epLogin,
+  "POST /api/auth/logout": epLogout,
+  "GET /api/auth/me": epMe,
+  "POST /api/auth/me": epMe,
+  "POST /api/auth/profile/update": epProfileUpdate,
+  "POST /api/auth/password/change": epPasswordChange,
+  "POST /api/auth/forgot/start": epForgotStart,
+  "POST /api/auth/forgot/verify": epForgotVerify,
+  "POST /api/orders/create": epOrdersCreate,
+  "GET /api/orders/mine": epOrdersMine,
+  "POST /api/orders/mine": epOrdersMine,
+  "POST /api/orders/track": epOrdersTrack,
+  "POST /api/orders/proof": epOrdersProof,
+  "POST /api/orders/rate": epOrdersRate,
+  "GET /api/admin/state": epAdminState,
+  "POST /api/admin/state": epAdminState,
+  "POST /api/admin/save-products": epAdminSaveProducts,
+  "POST /api/admin/save-settings": epAdminSaveSettings,
+  "POST /api/admin/order-status": epAdminOrderStatus,
+  "POST /api/admin/verify-payment": epAdminVerifyPayment,
+  "POST /api/admin/reset-buyer": epAdminResetBuyer,
+  "POST /api/admin/change-pin": epAdminChangePin,
+  "POST /api/admin/forgot/start": epAdminForgotStart,
+  "POST /api/admin/forgot/verify": epAdminForgotVerify,
+};
+
+async function handler(req, res) {
+  try {
+    const url = new URL(req.url || "/", "http://localhost");
+    let path = url.pathname.replace(/\/+$/, "") || "/";
+    const rewritten = url.searchParams.get("__p");
+    if (rewritten) path = rewritten.replace(/\/+$/, "") || "/";
+    if (path === "/api" || path === "/api/index" || path === "/api/index.js") {
+      return send(res, 200, { ok: true, service: "laras-prod" });
+    }
+    const route = ROUTES[req.method + " " + path];
+    if (!route) return fail(res, 404, "Endpoint tidak ditemukan.");
+    const body =
+      req.method === "GET" ? {} : await readBody(req);
+    return await route(req, res, body);
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    console.error("[laras-prod]", e);
+    return fail(res, 500, "Terjadi kesalahan di server. Coba lagi ya.");
+  }
+}
+
+module.exports = handler;
+module.exports.ROUTES = ROUTES;

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": false,
+  "trailingSlash": false,
+  "rewrites": [
+    {
+      "source": "/api/bootstrap",
+      "destination": "/api/index.js?__p=/api/bootstrap"
+    },
+    {
+      "source": "/api/auth/register/start",
+      "destination": "/api/index.js?__p=/api/auth/register/start"
+    },
+    {
+      "source": "/api/auth/register/verify",
+      "destination": "/api/index.js?__p=/api/auth/register/verify"
+    },
+    {
+      "source": "/api/auth/login",
+      "destination": "/api/index.js?__p=/api/auth/login"
+    },
+    {
+      "source": "/api/auth/logout",
+      "destination": "/api/index.js?__p=/api/auth/logout"
+    },
+    {
+      "source": "/api/auth/me",
+      "destination": "/api/index.js?__p=/api/auth/me"
+    },
+    {
+      "source": "/api/auth/profile/update",
+      "destination": "/api/index.js?__p=/api/auth/profile/update"
+    },
+    {
+      "source": "/api/auth/password/change",
+      "destination": "/api/index.js?__p=/api/auth/password/change"
+    },
+    {
+      "source": "/api/auth/forgot/start",
+      "destination": "/api/index.js?__p=/api/auth/forgot/start"
+    },
+    {
+      "source": "/api/auth/forgot/verify",
+      "destination": "/api/index.js?__p=/api/auth/forgot/verify"
+    },
+    {
+      "source": "/api/orders/create",
+      "destination": "/api/index.js?__p=/api/orders/create"
+    },
+    {
+      "source": "/api/orders/mine",
+      "destination": "/api/index.js?__p=/api/orders/mine"
+    },
+    {
+      "source": "/api/orders/track",
+      "destination": "/api/index.js?__p=/api/orders/track"
+    },
+    {
+      "source": "/api/orders/proof",
+      "destination": "/api/index.js?__p=/api/orders/proof"
+    },
+    {
+      "source": "/api/orders/rate",
+      "destination": "/api/index.js?__p=/api/orders/rate"
+    },
+    {
+      "source": "/api/admin/state",
+      "destination": "/api/index.js?__p=/api/admin/state"
+    },
+    {
+      "source": "/api/admin/save-products",
+      "destination": "/api/index.js?__p=/api/admin/save-products"
+    },
+    {
+      "source": "/api/admin/save-settings",
+      "destination": "/api/index.js?__p=/api/admin/save-settings"
+    },
+    {
+      "source": "/api/admin/order-status",
+      "destination": "/api/index.js?__p=/api/admin/order-status"
+    },
+    {
+      "source": "/api/admin/verify-payment",
+      "destination": "/api/index.js?__p=/api/admin/verify-payment"
+    },
+    {
+      "source": "/api/admin/reset-buyer",
+      "destination": "/api/index.js?__p=/api/admin/reset-buyer"
+    },
+    {
+      "source": "/api/admin/change-pin",
+      "destination": "/api/index.js?__p=/api/admin/change-pin"
+    },
+    {
+      "source": "/api/admin/forgot/start",
+      "destination": "/api/index.js?__p=/api/admin/forgot/start"
+    },
+    {
+      "source": "/api/admin/forgot/verify",
+      "destination": "/api/index.js?__p=/api/admin/forgot/verify"
+    }
+  ]
+}

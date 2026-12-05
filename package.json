@@ -1,0 +1,9 @@
+{
+  "name": "laras-merah-prod",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LARAS Edisi — production build (Edisi storefront + Vercel serverless API + Postgres KV)",
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node tests/run-tests.js" },
+  "dependencies": { "pg": "^8.13.1" }
+}
