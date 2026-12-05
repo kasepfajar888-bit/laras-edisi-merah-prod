@@ -484,7 +484,7 @@ var PAYSTATUS_ID={belum_bayar:'Belum Bayar',menunggu_verifikasi:'Menunggu Verifi
 /* ============ STATE ============ */
 var products=[],srvProducts=[],orders=[],ratings=[],buyers=[],adminOrders=[];
 var shipCfg={originCity:'Bandung, Jawa Barat',freeThreshold:300000,rates:JSON.parse(JSON.stringify(DEFAULT_RATES))};
-var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:''};
+var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24};
 var cart=load(LS.cart,[]);
 var token=load(LS.token,null); var me=null;
 var adminPin='',adminAuthed=false,adminEmail='';
@@ -515,7 +515,7 @@ function colorImg(p,color){return (p&&color&&p.colorPhotos&&p.colorPhotos[color]
 function hasZero(p){return Object.keys(p.stock).some(function(k){return p.stock[k]===0})}
 function totalStock(p){return Object.keys(p.stock).reduce(function(a,k){return a+p.stock[k]},0)}
 function mapOrder(o){
-  return {id:o.number,_id:o.id,number:o.number,ts:o.createdAt,status:STATUS_ID[o.status]||o.status,statusKey:o.status,payStatus:PAYSTATUS_ID[o.paymentStatus]||o.paymentStatus,payStatusKey:o.paymentStatus,proof:o.proof||null,rejected:false,resi:o.resi||'',name:o.name,phone:o.phone,email:o.email||'',prov:o.province,city:o.city,dist:o.district,addr:o.address,postal:o.postal||'',courier:o.courierLabel||COURIER_LABEL[o.courier]||o.courier,courierKey:o.courier,pay:PAY_LABELS[o.paymentMethod]||o.paymentMethod,payKey:o.paymentMethod,items:(o.items||[]).map(function(it){var p=prodById(it.productId);return {productId:it.productId,name:it.name,color:it.color,size:it.size,qty:it.qty,price:it.price,img:p?colorImg(p,it.color):''}}),subtotal:o.subtotal,ship:o.shippingCost,total:o.total,freeShipping:!!o.freeShipping,buyerId:o.buyerId};
+  return {id:o.number,_id:o.id,number:o.number,ts:o.createdAt,cancelledAt:o.cancelledAt||null,cancelReason:o.cancelReason||'',status:STATUS_ID[o.status]||o.status,statusKey:o.status,payStatus:PAYSTATUS_ID[o.paymentStatus]||o.paymentStatus,payStatusKey:o.paymentStatus,proof:o.proof||null,rejected:false,resi:o.resi||'',name:o.name,phone:o.phone,email:o.email||'',prov:o.province,city:o.city,dist:o.district,addr:o.address,postal:o.postal||'',courier:o.courierLabel||COURIER_LABEL[o.courier]||o.courier,courierKey:o.courier,pay:PAY_LABELS[o.paymentMethod]||o.paymentMethod,payKey:o.paymentMethod,items:(o.items||[]).map(function(it){var p=prodById(it.productId);return {productId:it.productId,name:it.name,color:it.color,size:it.size,qty:it.qty,price:it.price,img:p?colorImg(p,it.color):''}}),subtotal:o.subtotal,ship:o.shippingCost,total:o.total,freeShipping:!!o.freeShipping,buyerId:o.buyerId};
 }
 function mergeOrders(list){
   var prev={};orders.forEach(function(o){prev[o.number]=o});
@@ -733,6 +733,29 @@ function copyOrder(){copyText(orderText(currentOrderForSend()),'Rincian pesanan 
 function fallbackCopy(txt,msg){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(msg||'Tersalin')}catch(e){toast('Gagal menyalin — salin manual dari ringkasan')}document.body.removeChild(ta)}
 document.getElementById('waBtn').addEventListener('click',sendWA);
 document.getElementById('copyBtn').addEventListener('click',copyOrder);
+/* BATAS WAKTU PEMBAYARAN — countdown dari createdAt + payCfg.deadlineHours */
+function payDeadlineHours(){var h=Number(payCfg&&payCfg.deadlineHours);return (isFinite(h)&&h>=1&&h<=168)?h:24}
+function payDeadlineTs(o){return (o.ts||0)+payDeadlineHours()*3600*1000}
+function isPayable(o){return o.payKey!=='cod'&&o.payStatusKey==='belum_bayar'&&o.statusKey!=='batal'}
+function fmtCountdown(ms){
+  if(ms<0)ms=0;
+  var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),ss=s%60;
+  function p2(n){return (n<10?'0':'')+n}
+  return p2(h)+':'+p2(m)+':'+p2(ss);
+}
+function fmtDeadlineWIB(ts){
+  try{return new Date(ts).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})+' WIB'}catch(e){return new Date(ts).toLocaleString('id-ID')}
+}
+function countdownHTML(o){
+  var dl=payDeadlineTs(o);
+  return '<div style="margin-top:10px;font-size:13px;color:#8a3324"><strong>Sisa waktu bayar: <span data-countdown="'+dl+'">'+fmtCountdown(dl-Date.now())+'</span></strong><br>Batas akhir pembayaran: '+esc(fmtDeadlineWIB(dl))+'</div>';
+}
+function tickCountdowns(){
+  document.querySelectorAll('[data-countdown]').forEach(function(el){
+    el.textContent=fmtCountdown(Number(el.getAttribute('data-countdown'))-Date.now());
+  });
+}
+setInterval(tickCountdowns,1000);
 /* PEMBAYARAN */
 function payChip(o){
   var cls={'Belum Bayar':'unpaid','Menunggu Verifikasi':'waiting','Lunas':'paid','Bayar di Tempat':'cod'}[o.payStatus]||'unpaid';
@@ -750,7 +773,11 @@ function renderPayPage(){
   document.getElementById('payTitle').textContent='Pembayaran '+o.number;
   var h='<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><strong style="font-size:13px;letter-spacing:.1em">STATUS PEMBAYARAN</strong>'+payChip(o)+'</div>';
   h+='<div class="summary-box" style="margin-top:12px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">'+esc(orderText(o))+'</pre></div>';
+  if(o.statusKey==='batal'){
+    h+='<div class="pay-instr" style="color:#b00"><strong>Pesanan ini dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+'.</strong><br>Tidak perlu membayar pesanan ini. Silakan buat pesanan baru bila masih ingin membeli.</div>';
+  }else{
   h+=payDetailHTML(o);
+  if(isPayable(o))h+=countdownHTML(o);
   if(o.payKey!=='cod'){
     if(o.payStatus==='Lunas'){
       h+='<div class="pay-instr">Pembayaran sudah terverifikasi admin. Terima kasih — pesananmu sedang kami siapkan.</div>';
@@ -764,6 +791,7 @@ function renderPayPage(){
     }
   }else{
     h+='<div class="pay-instr">Pesanan COD: bayar langsung ke kurir saat paket sampai di alamatmu. Pantau proses pesananmu di menu Pesanan Saya.</div>';
+  }
   }
   h+='<div class="pay-actions"><button class="btn-black" id="payWA">Kirim ke WhatsApp Admin</button><button class="btn-outline" id="payMyOrders" style="border-color:var(--brown);color:var(--brown)">Lihat Pesanan Saya</button></div>';
   document.getElementById('payBody').innerHTML=h;
@@ -814,13 +842,14 @@ function orderCardEl(o){
   var card=document.createElement('div');card.className='order-card';
   var steps=['Baru','Diproses','Dikirim','Selesai'];
   var si=steps.indexOf(o.status);if(si<0)si=0;
-  var tl=o.statusKey==='batal'?'<p style="color:#b00;font-weight:700;font-size:13px;margin:10px 0 0">Pesanan ini dibatalkan.</p>':'<div class="timeline">'+steps.map(function(s,i){var c=i<si?'done':(i===si?(o.status==='Selesai'?'done':'now'):'');return '<div class="tl-step '+c+'">'+s+'</div>'}).join('')+'</div>';
+  var tl=o.statusKey==='batal'?'<p style="color:#b00;font-weight:700;font-size:13px;margin:10px 0 0">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+'</p>':'<div class="timeline">'+steps.map(function(s,i){var c=i<si?'done':(i===si?(o.status==='Selesai'?'done':'now'):'');return '<div class="tl-step '+c+'">'+s+'</div>'}).join('')+'</div>';
   var items=o.items.map(function(i){return '<div class="oc-item">'+(i.img?'<img src="'+i.img+'" alt="'+esc(i.name)+'">':'')+'<div><div class="n">'+esc(i.name)+'</div><div class="v">'+esc(i.color)+' • Uk. '+esc(i.size)+' • x'+i.qty+' — '+rp(i.price*i.qty)+'</div></div></div>'}).join('');
   var h='<div class="oc-head"><span class="oc-id">'+esc(o.number)+'</span>'+payChip(o)+'</div><div class="oc-date">'+new Date(o.ts).toLocaleString('id-ID')+'</div>'+items+tl;
   h+='<div style="font-size:12px;color:#666">Status pesanan: <strong>'+esc(o.status)+'</strong> • Kurir: '+esc(o.courier)+' • Pembayaran: '+esc(o.pay)+'</div>';
   if((o.status==='Dikirim'||o.status==='Selesai')&&o.resi)h+='<div class="resi-box">No. Resi ('+esc(o.courier)+'): <strong>'+esc(o.resi)+'</strong><button class="copy-btn" data-copy-resi="'+esc(o.resi)+'">Salin Resi</button></div>';
   h+='<div class="oc-total"><span>Total Bayar</span><span>'+rp(o.total)+'</span></div>';
-  if(o.payStatus==='Belum Bayar'&&o.payKey!=='cod')h+='<button class="btn-black" data-pay-now="'+esc(o.number)+'" style="width:100%;margin-top:10px">Bayar Sekarang</button>';
+  if(isPayable(o))h+=countdownHTML(o);
+  if(o.payStatus==='Belum Bayar'&&o.payKey!=='cod'&&o.statusKey!=='batal')h+='<button class="btn-black" data-pay-now="'+esc(o.number)+'" style="width:100%;margin-top:10px">Bayar Sekarang</button>';
   h+=ratingHTML(o);
   card.innerHTML=h;
   card.querySelectorAll('[data-pay-now]').forEach(function(b){b.addEventListener('click',function(){closeModal('ordersModal');openPayPage(b.dataset.payNow)})});
@@ -1142,6 +1171,7 @@ function renderAdminOrders(to){
   adminOrders.forEach(function(o){
     var d=document.createElement('div');d.className='order-item';
     var h='<div style="white-space:pre-wrap">'+esc(orderText(o))+'\nWaktu: '+new Date(o.ts).toLocaleString('id-ID')+'</div>';
+    if(o.statusKey==='batal')h+='<div style="font-size:12px;font-weight:800;color:#b00;margin-top:6px">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+(o.cancelledAt?' • '+new Date(o.cancelledAt).toLocaleString('id-ID'):'')+'</div>';
     if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar '+esc(o.number)+'">';
     h+='<label style="font-size:12px;font-weight:800">Nomor Resi (wajib diisi untuk status Dikirim)</label><input data-resi value="'+esc(o.resi||'')+'" placeholder="Contoh: JP1234567890">';
     h+='<div class="admin-btns">';
@@ -1199,6 +1229,7 @@ function renderAdmin(){
   var ts=document.getElementById('tab-settings');
   var rateInputs=COURIERS.map(function(c){return '<div class="admin-item"><strong>'+esc(c[1])+'</strong>'+ZONES.map(function(z){return '<label style="font-size:12px">Tarif '+esc(ZONE_LABELS[z])+' / kg (Rp)</label><input type="number" min="0" data-rate="'+c[0]+'|'+z+'" value="'+((shipCfg.rates[c[0]]||{})[z]||0)+'">'}).join('')+'</div>'}).join('');
   var payInputs=['transfer','dana','ovo','gopay','qris'].map(function(k){return '<label style="font-size:12px">'+esc(PAY_LABELS[k])+' (teks tujuan pembayaran)</label><input data-paycfg="'+k+'" value="'+esc(payCfg[k]||'')+'">'}).join('');
+  payInputs+='<label style="font-size:12px">Batas waktu pembayaran (jam) — pesanan non-COD yang belum bayar otomatis dibatalkan lewat batas ini (stok kembali)</label><input type="number" min="1" max="168" step="1" data-paycfg-deadline value="'+payDeadlineHours()+'">';
   ts.innerHTML='<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em">Pengaturan Ongkir</h3>'+
   '<div class="admin-item"><label style="font-size:12px">Kota Asal Pengiriman</label><input data-set="originCity" value="'+esc(shipCfg.originCity||'')+'">'+
   '<label style="font-size:12px">Ambang Gratis Ongkir (Rp, 0 = nonaktif)</label><input type="number" min="0" data-set="freeThreshold" value="'+(shipCfg.freeThreshold||0)+'"></div>'+
@@ -1216,6 +1247,7 @@ function renderAdmin(){
     ts.querySelectorAll('[data-set]').forEach(function(inp){if(inp.dataset.set==='originCity')cfg.originCity=inp.value.trim()||cfg.originCity;if(inp.dataset.set==='freeThreshold')cfg.freeThreshold=Math.max(0,Number(inp.value)||0)});
     ts.querySelectorAll('[data-rate]').forEach(function(inp){var parts=inp.dataset.rate.split('|');if(!cfg.rates[parts[0]])cfg.rates[parts[0]]={};cfg.rates[parts[0]][parts[1]]=Number(inp.value)||0});
     var pcfg={};ts.querySelectorAll('[data-paycfg]').forEach(function(inp){pcfg[inp.dataset.paycfg]=inp.value.trim()});
+    var dlInp=ts.querySelector('[data-paycfg-deadline]');var dl=dlInp?Number(dlInp.value):NaN;pcfg.deadlineHours=(isFinite(dl)&&dl>=1&&dl<=168)?Math.round(dl):24;
     api('admin/save-settings',{adminPin:adminPin,body:{shipCfg:cfg,payCfg:pcfg}}).then(function(j){
       if(j.shipCfg)shipCfg=j.shipCfg;if(j.payCfg)payCfg=j.payCfg;
       fillCouriers();renderSummary();toast('Pengaturan tersimpan di server');

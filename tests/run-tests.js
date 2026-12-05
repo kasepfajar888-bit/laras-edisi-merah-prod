@@ -384,6 +384,171 @@ async function t(name, fn) {
     assert.strictEqual(res.body.order.id, order1.id);
   });
 
+  /* ---------- payment deadline: auto-cancel sweep ---------- */
+  await t("payment deadline: unpaid non-COD auto-cancels + stock restored once; COD/verifikasi/lunas/young exempt; deadline configurable", async () => {
+    const bootDl = await call("GET", "/api/bootstrap");
+    assert.strictEqual(bootDl.body.payCfg.deadlineHours, 24, "seed default deadline = 24 jam");
+
+    const addr = {
+      province: "Jawa Barat",
+      city: "Kota Bandung",
+      district: "Coblong",
+      address: "Jl. Deadline No. 1",
+      postal: "40135",
+      email: "",
+    };
+    const proofImg =
+      "data:image/png;base64," + Buffer.from("bukti-bayar").toString("base64");
+    async function mkOrder(method, productId, size, color, phone) {
+      const r = await call(
+        "POST",
+        "/api/orders/create",
+        Object.assign({}, addr, {
+          name: "Uji Deadline",
+          phone: phone,
+          paymentMethod: method,
+          courier: "jne",
+          items: [{ productId: productId, size: size, color: color, qty: 1 }],
+        })
+      );
+      assert.strictEqual(r.code, 200, JSON.stringify(r.body));
+      return r.body.order;
+    }
+    async function stockOf(productId, size, color) {
+      const prods = await db.get("products");
+      const p = prods.find((x) => x.id === productId);
+      return p.variants.find((v) => v.size === size && v.color === color).stock;
+    }
+    async function getOrder(id) {
+      const orders = await db.get("orders");
+      return orders.find((o) => o.id === id);
+    }
+    async function ageOrders(ids, msAgo) {
+      const orders = await db.get("orders");
+      orders.forEach((o) => {
+        if (ids.indexOf(o.id) >= 0) o.createdAt = Date.now() - msAgo;
+      });
+      await db.set("orders", orders);
+    }
+
+    const baseA = await stockOf(2, "S", "Navy");
+    const baseB = await stockOf(3, "S", "Putih");
+    const baseC = await stockOf(4, "S", "Dusty Pink");
+    const baseD = await stockOf(5, "S", "Cream");
+    const baseE = await stockOf(2, "M", "Navy");
+
+    const oA = await mkOrder("transfer", 2, "S", "Navy", "081200007001"); // akan kedaluwarsa
+    const oB = await mkOrder("cod", 3, "S", "Putih", "081200007002"); // COD: bebas
+    const oC = await mkOrder("dana", 4, "S", "Dusty Pink", "081200007003"); // -> menunggu_verifikasi
+    const oD = await mkOrder("transfer", 5, "S", "Cream", "081200007004"); // -> dibayar (lunas)
+    const oE = await mkOrder("transfer", 2, "M", "Navy", "081200007005"); // tetap muda dulu
+
+    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA - 1, "create mengurangi stok");
+
+    const pc = await call("POST", "/api/orders/proof", {
+      orderId: oC.id,
+      phone: "081200007003",
+      proof: proofImg,
+    });
+    assert.strictEqual(pc.code, 200, JSON.stringify(pc.body));
+    assert.strictEqual(pc.body.order.paymentStatus, "menunggu_verifikasi");
+    const pd = await call("POST", "/api/orders/proof", {
+      orderId: oD.id,
+      phone: "081200007004",
+      proof: proofImg,
+    });
+    assert.strictEqual(pd.code, 200, JSON.stringify(pd.body));
+    const vd = await call(
+      "POST",
+      "/api/admin/verify-payment",
+      { orderId: oD.id, ok: true },
+      adminHeaders()
+    );
+    assert.strictEqual(vd.code, 200, JSON.stringify(vd.body));
+    assert.strictEqual(vd.body.order.paymentStatus, "dibayar");
+
+    // A–D dibuat 25 jam yang lalu (lewat deadline 24 jam); E tetap baru.
+    await ageOrders([oA.id, oB.id, oC.id, oD.id], 25 * 3600 * 1000);
+
+    // (a) sweep jalan saat pesanan dibaca (track) -> A batal + stok pulih
+    const tr = await call("POST", "/api/orders/track", {
+      number: oA.number,
+      phone: "081200007001",
+    });
+    assert.strictEqual(tr.code, 200);
+    assert.strictEqual(tr.body.found, true);
+    assert.strictEqual(tr.body.order.status, "batal", "belum bayar non-COD lewat deadline harus batal");
+    assert.strictEqual(tr.body.order.cancelReason, "melewati batas waktu pembayaran");
+    assert(tr.body.order.cancelledAt > 0, "cancelledAt harus terisi");
+    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA, "stok pulih setelah auto-cancel");
+
+    // Idempotent: baca lagi — stok tidak boleh pulih dua kali
+    const tr2 = await call("POST", "/api/orders/track", {
+      number: oA.number,
+      phone: "081200007001",
+    });
+    assert.strictEqual(tr2.body.order.status, "batal");
+    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA, "stok tidak boleh pulih dua kali");
+
+    // (b) COD dengan umur sama: tidak batal, stok tetap ter-reservasi
+    const bNow = await getOrder(oB.id);
+    assert.strictEqual(bNow.status, "baru", "COD tidak boleh auto-cancel");
+    assert.strictEqual(bNow.paymentStatus, "bayar_di_tempat");
+    assert.strictEqual(await stockOf(3, "S", "Putih"), baseB - 1);
+
+    // (c) menunggu_verifikasi menunggu admin: tidak batal
+    const cNow = await getOrder(oC.id);
+    assert.strictEqual(cNow.status, "baru", "menunggu_verifikasi tidak boleh auto-cancel");
+    assert.strictEqual(cNow.paymentStatus, "menunggu_verifikasi");
+    assert.strictEqual(await stockOf(4, "S", "Dusty Pink"), baseC - 1);
+
+    // (d) sudah dibayar (lunas): tidak batal
+    const dNow = await getOrder(oD.id);
+    assert.strictEqual(dNow.status, "baru", "pesanan lunas tidak boleh auto-cancel");
+    assert.strictEqual(dNow.paymentStatus, "dibayar");
+    assert.strictEqual(await stockOf(5, "S", "Cream"), baseD - 1);
+
+    // (e) belum bayar tapi belum lewat deadline: utuh
+    const eNow = await getOrder(oE.id);
+    assert.strictEqual(eNow.status, "baru", "pesanan muda tidak boleh disentuh sweep");
+    assert.strictEqual(eNow.paymentStatus, "belum_bayar");
+
+    // (f) deadline bisa diatur: kecilkan ke 1 jam -> E (umur 2 jam) ikut batal
+    const st = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(st.code, 200);
+    const save = await call(
+      "POST",
+      "/api/admin/save-settings",
+      { payCfg: Object.assign({}, st.body.payCfg, { deadlineHours: 1 }) },
+      adminHeaders()
+    );
+    assert.strictEqual(save.code, 200, JSON.stringify(save.body));
+    assert.strictEqual(save.body.payCfg.deadlineHours, 1, "deadlineHours tersimpan");
+    await ageOrders([oE.id], 2 * 3600 * 1000);
+    const trE = await call("POST", "/api/orders/track", {
+      number: oE.number,
+      phone: "081200007005",
+    });
+    assert.strictEqual(trE.body.order.status, "batal", "umur 2 jam > deadline 1 jam harus batal");
+    assert.strictEqual(await stockOf(2, "M", "Navy"), baseE, "stok E pulih");
+
+    // Nilai di luar rentang di-clamp server ke 1–168; kembalikan default 24
+    const clamp = await call(
+      "POST",
+      "/api/admin/save-settings",
+      { payCfg: Object.assign({}, st.body.payCfg, { deadlineHours: 9999 }) },
+      adminHeaders()
+    );
+    assert.strictEqual(clamp.body.payCfg.deadlineHours, 168, "deadlineHours di-clamp ke maks 168");
+    const back = await call(
+      "POST",
+      "/api/admin/save-settings",
+      { payCfg: Object.assign({}, st.body.payCfg, { deadlineHours: 24 }) },
+      adminHeaders()
+    );
+    assert.strictEqual(back.body.payCfg.deadlineHours, 24);
+  });
+
   /* ---------- admin: PIN gate + resi enforcement ---------- */
   await t("admin endpoints reject a wrong PIN", async () => {
     const res = await call("GET", "/api/admin/state", undefined, {

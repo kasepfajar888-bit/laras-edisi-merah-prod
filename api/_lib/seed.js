@@ -31,6 +31,7 @@ function defaultPayCfg() {
     ovo: "0858-6392-9641 a.n. LARAS Fashion",
     gopay: "0858-6392-9641 a.n. LARAS Fashion",
     qris: "Kode QRIS LARAS Fashion — minta kode QR-nya ke admin lewat WhatsApp (0858-6392-9641), lalu scan dan bayar pas nominal total pesanan.",
+    deadlineHours: 24,
   };
 }
 

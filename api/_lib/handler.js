@@ -418,6 +418,60 @@ async function epForgotVerify(req, res, body) {
   return send(res, 200, { ok: true });
 }
 
+/* ---------------- payment deadline / auto-cancel ---------------- */
+
+const DEFAULT_PAY_DEADLINE_HOURS = 24;
+const PAY_DEADLINE_MIN_HOURS = 1;
+const PAY_DEADLINE_MAX_HOURS = 168;
+const AUTO_CANCEL_REASON = "melewati batas waktu pembayaran";
+
+/* Effective deadline from payCfg; missing/invalid falls back to 24 jam. */
+function payDeadlineMs(state) {
+  const h = Number(state.payCfg && state.payCfg.deadlineHours);
+  const ok =
+    Number.isFinite(h) && h >= PAY_DEADLINE_MIN_HOURS && h <= PAY_DEADLINE_MAX_HOURS;
+  return (ok ? h : DEFAULT_PAY_DEADLINE_HOURS) * 60 * 60 * 1000;
+}
+
+/* Auto-cancel pesanan yang melewati batas waktu pembayaran. Syarat semua:
+ * bukan COD, pembayaran masih "belum_bayar" (yang sudah upload bukti =
+ * "menunggu_verifikasi" menunggu admin — TIDAK pernah dibatalkan; yang
+ * "dibayar" jelas tidak), status masih "baru", dan sekarang sudah lewat
+ * createdAt + deadline. Stok varian yang ter-reservasi dikembalikan persis
+ * seperti pengurangan saat orders/create. Idempotent: setelah status jadi
+ * "batal" pesanan tidak pernah disentuh lagi, jadi stok tidak kembali dua
+ * kali. Return true bila ada perubahan. */
+function sweepExpiredOrders(state, now) {
+  now = now || Date.now();
+  const deadlineMs = payDeadlineMs(state);
+  let changed = false;
+  for (const o of state.orders) {
+    if (o.status !== "baru") continue;
+    if (o.paymentStatus !== "belum_bayar") continue;
+    if (o.paymentMethod === "cod") continue;
+    if (!o.createdAt || now <= o.createdAt + deadlineMs) continue;
+    o.status = "batal";
+    o.cancelledAt = now;
+    o.cancelReason = AUTO_CANCEL_REASON;
+    for (const it of o.items || []) {
+      const p = state.products.find((x) => x.id === Number(it.productId));
+      if (!p) continue;
+      const v = p.variants.find((x) => x.size === it.size && x.color === it.color);
+      if (v) v.stock += Math.max(0, Math.floor(Number(it.qty) || 0));
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+/* Jalankan sweep di dalam transaksi dan persist bila ada perubahan. */
+async function sweepAndSave(state, s, now) {
+  if (!sweepExpiredOrders(state, now)) return false;
+  await s.set(store.KEYS.orders, state.orders);
+  await s.set(store.KEYS.products, state.products);
+  return true;
+}
+
 /* ---------------- orders ---------------- */
 
 async function epOrdersCreate(req, res, body) {
@@ -425,6 +479,7 @@ async function epOrdersCreate(req, res, body) {
   try {
     await db.tx(async (s) => {
       const state = await store.ensureSeeded(s);
+      await sweepAndSave(state, s);
       const ctx = findSession(state, req); // optional
       const name = String(body.name || "").trim();
       const phone = String(body.phone || "").trim();
@@ -540,6 +595,7 @@ async function epOrdersCreate(req, res, body) {
 async function epOrdersMine(req, res) {
   try {
     const out = await withSession(req, res, async (state, s, ctx) => {
+      await sweepAndSave(state, s);
       const b = ctx.buyer;
       const ph = store.normPhone(b.phone);
       let changed = false;
@@ -570,14 +626,19 @@ async function epOrdersMine(req, res) {
 }
 
 async function epOrdersTrack(req, res, body) {
-  const state = await store.ensureSeeded(db);
   const no = String(body.number || "").trim().toUpperCase();
   const ph = store.normPhone(body.phone || "");
-  const o = state.orders.find(
-    (x) => String(x.number).toUpperCase() === no && store.normPhone(x.phone) === ph
-  );
-  if (!o) return send(res, 200, { ok: true, found: false });
-  return send(res, 200, { ok: true, found: true, order: o });
+  let found = null;
+  await db.tx(async (s) => {
+    const state = await store.ensureSeeded(s);
+    await sweepAndSave(state, s);
+    found =
+      state.orders.find(
+        (x) => String(x.number).toUpperCase() === no && store.normPhone(x.phone) === ph
+      ) || null;
+  });
+  if (!found) return send(res, 200, { ok: true, found: false });
+  return send(res, 200, { ok: true, found: true, order: found });
 }
 
 /* Authorization for proof/rate: session owner OR guest with matching phone. */
@@ -680,7 +741,8 @@ function adminCatch(res, e) {
 
 async function epAdminState(req, res) {
   try {
-    const out = await adminTx(req, async (state) => {
+    const out = await adminTx(req, async (state, s) => {
+      await sweepAndSave(state, s);
       const buyers = state.buyers.map((b) => {
         const pub = store.publicBuyer(b);
         pub.orderCount = state.orders.filter((o) => o.buyerId === b.id).length;
@@ -724,7 +786,15 @@ async function epAdminSaveSettings(req, res, body) {
         await s.set(store.KEYS.ship, state.shipCfg);
       }
       if (body.payCfg && typeof body.payCfg === "object") {
-        state.payCfg = body.payCfg;
+        const pc = Object.assign({}, body.payCfg);
+        const dh = Number(pc.deadlineHours);
+        pc.deadlineHours = Number.isFinite(dh)
+          ? Math.min(
+              PAY_DEADLINE_MAX_HOURS,
+              Math.max(PAY_DEADLINE_MIN_HOURS, Math.round(dh))
+            )
+          : DEFAULT_PAY_DEADLINE_HOURS;
+        state.payCfg = pc;
         await s.set(store.KEYS.pay, state.payCfg);
       }
       return { shipCfg: state.shipCfg, payCfg: state.payCfg };
