@@ -1058,12 +1058,41 @@ function renderProfile(box){
   +'<div class="field"><label>Kecamatan</label><select id="pfDist"></select></div>'
   +'<div class="field"><label>Detail Alamat</label><textarea id="pfAddr" placeholder="Jl. Contoh No. 12, RT/RW, patokan">'+esc(b.address||'')+'</textarea></div>'
   +'<div class="field"><label for="pfPostal">Kode Pos</label><input id="pfPostal" inputmode="numeric" value="'+esc(b.postal||'')+'"></div>'
+  +'<button class="gps-btn" id="pfGpsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg> Gunakan Lokasi Saya</button>'
+  +'<p class="gps-status" id="pfGpsStatus"></p>'
   +'<button class="btn-black" id="pfSave" style="width:100%">Simpan Profil</button>'
   +'<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin:20px 0 10px">Ganti Password</h3>'
   +pwFieldHTML('cpOld','Password Lama','Password saat ini')+pwFieldHTML('cpNew','Password Baru','Minimal 6 karakter')+pwFieldHTML('cpNew2','Konfirmasi Password Baru','Ulangi password baru')
   +'<button class="btn-black" id="cpGo" style="width:100%">Ganti Password</button>';
   wireEyes(box);
   fillWilayahSelects(document.getElementById('pfProv'),document.getElementById('pfCity'),document.getElementById('pfDist'),b.province||'',b.city||'',b.district||'');
+  document.getElementById('pfGpsBtn').addEventListener('click',function(){
+    var st=document.getElementById('pfGpsStatus');
+    if(!navigator.geolocation){st.textContent='Perangkat ini tidak mendukung GPS.';return}
+    st.textContent='Mengambil lokasi... izinkan akses lokasi bila diminta.';
+    navigator.geolocation.getCurrentPosition(function(pos){
+      var lat=pos.coords.latitude,lon=pos.coords.longitude;
+      fetch('https://nominatim.openstreetmap.org/reverse?format=json&lat='+lat+'&lon='+lon+'&zoom=18&addressdetails=1',{headers:{'Accept':'application/json'}})
+      .then(function(r){return r.json()}).then(function(d){
+        var a=d.address||{};var addr=d.display_name||'';
+        document.getElementById('pfAddr').value=addr;
+        var provName=(a.state||'').toLowerCase(),mp='';
+        Object.keys(WILAYAH).forEach(function(p){if(!mp&&(provName.indexOf(p.toLowerCase().replace('di ',''))>=0||p.toLowerCase().indexOf(provName)>=0))mp=p});
+        var mc='',md='';
+        if(mp){
+          var cityName=(a.city||a.town||a.county||a.state_district||'').toLowerCase().replace('kota ','').replace('kabupaten ','');
+          Object.keys(WILAYAH[mp]||{}).forEach(function(k){if(!mc&&(k.toLowerCase().indexOf(cityName)>=0||cityName.indexOf(k.toLowerCase().replace('kota ','').replace('kab. ',''))>=0))mc=k});
+          if(mc){
+            var cands=[a.suburb,a.city_district,a.village,a.neighbourhood,a.town];
+            var arr=(WILAYAH[mp]||{})[mc]||[];
+            for(var ci=0;ci<cands.length&&!md;ci++){if(!cands[ci])continue;var cn=String(cands[ci]).toLowerCase();for(var di=0;di<arr.length;di++){if(arr[di].toLowerCase().indexOf(cn)>=0||cn.indexOf(arr[di].toLowerCase())>=0){md=arr[di];break}}}
+          }
+        }
+        fillWilayahSelects(document.getElementById('pfProv'),document.getElementById('pfCity'),document.getElementById('pfDist'),mp,mc,md);
+        st.textContent='Lokasi ditemukan: '+addr;
+      }).catch(function(){st.textContent='Koordinat didapat ('+lat.toFixed(5)+', '+lon.toFixed(5)+'), tetapi alamat gagal dimuat. Isi alamat secara manual.'});
+    },function(err){st.textContent='GPS gagal: '+err.message+'. Isi alamat secara manual.'},{enableHighAccuracy:true,timeout:15000});
+  });
   document.getElementById('pfOrders').addEventListener('click',function(){closeModal('accountModal');renderMyOrders();openModal('ordersModal')});
   document.getElementById('pfLogout').addEventListener('click',doLogout);
   document.getElementById('pfSave').addEventListener('click',saveProfile);
