@@ -62,8 +62,8 @@ function lastOtpCode() {
     "Bearer " + process.env.RESEND_API_KEY
   );
   const payload = JSON.parse(mail.opts.body);
-  assert.strictEqual(payload.from, "LARAS <onboarding@resend.dev>");
-  assert.strictEqual(payload.subject, "Kode Verifikasi LARAS");
+  assert.strictEqual(payload.from, "RAWSTATE <onboarding@resend.dev>");
+  assert.strictEqual(payload.subject, "Kode Verifikasi RAWSTATE");
   const m = /\b(\d{6})\b/.exec(payload.text);
   assert(m, "email text must contain a 6-digit code");
   return { code: m[1], payload };
@@ -85,15 +85,15 @@ async function t(name, fn) {
 
 (async () => {
   db._resetMemory();
-  console.log("LARAS merah-prod API tests (in-memory DB, mocked Resend)\n");
+  console.log("RAWSTATE merah-prod API tests (in-memory DB, mocked Resend)\n");
 
   let boot;
-  await t("bootstrap seeds 12 Edisi products + settings, leaks no buyer data", async () => {
+  await t("bootstrap seeds 9 RAWSTATE products + settings, leaks no buyer data", async () => {
     const res = await call("GET", "/api/bootstrap");
     assert.strictEqual(res.code, 200);
     boot = res.body;
-    assert.strictEqual(boot.products.length, 12);
-    assert.strictEqual(boot.products[0].name, "Dress Midi Floral Rust");
+    assert.strictEqual(boot.products.length, 9);
+    assert.strictEqual(boot.products[0].name, "Kaos Sigil Cross");
     assert(boot.shipCfg && boot.shipCfg.rates.jne.jawa === 10000);
     assert(boot.payCfg && typeof boot.payCfg.dana === "string");
     assert.strictEqual(boot.buyers, undefined);
@@ -110,15 +110,15 @@ async function t(name, fn) {
       assert.strictEqual(p.variants.length, p.sizes.length * p.colors.length, "variant matrix " + p.name);
     }
     assert.strictEqual(boot.products.filter((p) => p.featured).length, 8, "8 featured products");
-    const emerald = boot.products.find((p) => p.name === "Dress Satin Emerald");
-    assert(emerald, "Dress Satin Emerald present");
+    const emerald = boot.products.find((p) => p.name === "Hoodie Cathedral Cross");
+    assert(emerald, "Hoodie Cathedral Cross present");
     assert(
-      emerald.variants.filter((v) => v.color === "Hitam").every((v) => v.stock === 0),
-      "Emerald/Hitam is the out-of-stock variant"
+      emerald.variants.filter((v) => v.color === "Abu").every((v) => v.stock === 0),
+      "Hoodie/Abu is the out-of-stock variant"
     );
     assert(
-      emerald.variants.filter((v) => v.color === "Emerald").every((v) => v.stock > 0),
-      "Emerald/Emerald in stock"
+      emerald.variants.filter((v) => v.color === "Hitam").every((v) => v.stock > 0),
+      "Hoodie/Hitam in stock"
     );
   });
 
@@ -241,9 +241,9 @@ async function t(name, fn) {
   let order1;
   await t("orders/create recomputes totals + ongkir (Jawa Barat) and decrements variant stock", async () => {
     const before = boot.products[0].variants.find(
-      (v) => v.size === "M" && v.color === "Rust"
+      (v) => v.size === "M" && v.color === "Hitam"
     ).stock;
-    assert.strictEqual(before, 9, "seed: M/Rust stock of product 1 (Edisi base 9)");
+    assert.strictEqual(before, 9, "seed: M/Hitam stock of product 1 (Edisi base 9)");
     const res = await call(
       "POST",
       "/api/orders/create",
@@ -258,7 +258,7 @@ async function t(name, fn) {
         postal: "40135",
         paymentMethod: "transfer",
         courier: "jne",
-        items: [{ productId: 1, size: "M", color: "Rust", qty: 1, price: 1 /* bogus client price, must be ignored */ }],
+        items: [{ productId: 1, size: "M", color: "Hitam", qty: 1, price: 1 /* bogus client price, must be ignored */ }],
       },
       bearer(token2)
     );
@@ -271,7 +271,7 @@ async function t(name, fn) {
     assert.strictEqual(order1.buyerId, buyer2Id);
     assert.strictEqual(order1.paymentStatus, "belum_bayar");
     const after = res.body.products[0].variants.find(
-      (v) => v.size === "M" && v.color === "Rust"
+      (v) => v.size === "M" && v.color === "Hitam"
     ).stock;
     assert.strictEqual(after, 8, "variant stock decremented");
   });
@@ -288,7 +288,7 @@ async function t(name, fn) {
       postal: "40135",
       paymentMethod: "cod",
       courier: "jnt",
-      items: [{ productId: 1, size: "S", color: "Rust", qty: 2 }],
+      items: [{ productId: 1, size: "S", color: "Hitam", qty: 2 }],
     });
     assert.strictEqual(res.code, 200, JSON.stringify(res.body));
     assert.strictEqual(res.body.order.subtotal, 378000);
@@ -332,13 +332,13 @@ async function t(name, fn) {
       postal: "",
       paymentMethod: "dana",
       courier: "jne",
-      items: [{ productId: 1, size: "M", color: "Rust", qty: 99 }],
+      items: [{ productId: 1, size: "M", color: "Hitam", qty: 99 }],
     });
     assert.strictEqual(res.code, 400);
     assert(/Stok/.test(res.body.error));
   });
 
-  await t("orders/create rejects the out-of-stock variant (Emerald/Hitam)", async () => {
+  await t("orders/create rejects the out-of-stock variant (Hoodie/Abu)", async () => {
     const res = await call("POST", "/api/orders/create", {
       name: "X",
       phone: "081200001111",
@@ -350,7 +350,7 @@ async function t(name, fn) {
       postal: "",
       paymentMethod: "dana",
       courier: "jne",
-      items: [{ productId: 8, size: "M", color: "Hitam", qty: 1 }],
+      items: [{ productId: 2, size: "M", color: "Abu", qty: 1 }],
     });
     assert.strictEqual(res.code, 400);
     assert(/Stok/.test(res.body.error), res.body.error);
@@ -431,19 +431,19 @@ async function t(name, fn) {
       await db.set("orders", orders);
     }
 
-    const baseA = await stockOf(2, "S", "Navy");
-    const baseB = await stockOf(3, "S", "Putih");
-    const baseC = await stockOf(4, "S", "Dusty Pink");
-    const baseD = await stockOf(5, "S", "Cream");
-    const baseE = await stockOf(2, "M", "Navy");
+    const baseA = await stockOf(2, "S", "Hitam");
+    const baseB = await stockOf(3, "S", "Abu Washed");
+    const baseC = await stockOf(4, "S", "Charcoal");
+    const baseD = await stockOf(5, "S", "Hitam");
+    const baseE = await stockOf(2, "M", "Hitam");
 
-    const oA = await mkOrder("transfer", 2, "S", "Navy", "081200007001"); // akan kedaluwarsa
-    const oB = await mkOrder("cod", 3, "S", "Putih", "081200007002"); // COD: bebas
-    const oC = await mkOrder("dana", 4, "S", "Dusty Pink", "081200007003"); // -> menunggu_verifikasi
-    const oD = await mkOrder("transfer", 5, "S", "Cream", "081200007004"); // -> dibayar (lunas)
-    const oE = await mkOrder("transfer", 2, "M", "Navy", "081200007005"); // tetap muda dulu
+    const oA = await mkOrder("transfer", 2, "S", "Hitam", "081200007001"); // akan kedaluwarsa
+    const oB = await mkOrder("cod", 3, "S", "Abu Washed", "081200007002"); // COD: bebas
+    const oC = await mkOrder("dana", 4, "S", "Charcoal", "081200007003"); // -> menunggu_verifikasi
+    const oD = await mkOrder("transfer", 5, "S", "Hitam", "081200007004"); // -> dibayar (lunas)
+    const oE = await mkOrder("transfer", 2, "M", "Hitam", "081200007005"); // tetap muda dulu
 
-    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA - 1, "create mengurangi stok");
+    assert.strictEqual(await stockOf(2, "S", "Hitam"), baseA - 1, "create mengurangi stok");
 
     const pc = await call("POST", "/api/orders/proof", {
       orderId: oC.id,
@@ -480,7 +480,7 @@ async function t(name, fn) {
     assert.strictEqual(tr.body.order.status, "batal", "belum bayar non-COD lewat deadline harus batal");
     assert.strictEqual(tr.body.order.cancelReason, "melewati batas waktu pembayaran");
     assert(tr.body.order.cancelledAt > 0, "cancelledAt harus terisi");
-    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA, "stok pulih setelah auto-cancel");
+    assert.strictEqual(await stockOf(2, "S", "Hitam"), baseA, "stok pulih setelah auto-cancel");
 
     // Idempotent: baca lagi — stok tidak boleh pulih dua kali
     const tr2 = await call("POST", "/api/orders/track", {
@@ -488,25 +488,25 @@ async function t(name, fn) {
       phone: "081200007001",
     });
     assert.strictEqual(tr2.body.order.status, "batal");
-    assert.strictEqual(await stockOf(2, "S", "Navy"), baseA, "stok tidak boleh pulih dua kali");
+    assert.strictEqual(await stockOf(2, "S", "Hitam"), baseA, "stok tidak boleh pulih dua kali");
 
     // (b) COD dengan umur sama: tidak batal, stok tetap ter-reservasi
     const bNow = await getOrder(oB.id);
     assert.strictEqual(bNow.status, "baru", "COD tidak boleh auto-cancel");
     assert.strictEqual(bNow.paymentStatus, "bayar_di_tempat");
-    assert.strictEqual(await stockOf(3, "S", "Putih"), baseB - 1);
+    assert.strictEqual(await stockOf(3, "S", "Abu Washed"), baseB - 1);
 
     // (c) menunggu_verifikasi menunggu admin: tidak batal
     const cNow = await getOrder(oC.id);
     assert.strictEqual(cNow.status, "baru", "menunggu_verifikasi tidak boleh auto-cancel");
     assert.strictEqual(cNow.paymentStatus, "menunggu_verifikasi");
-    assert.strictEqual(await stockOf(4, "S", "Dusty Pink"), baseC - 1);
+    assert.strictEqual(await stockOf(4, "S", "Charcoal"), baseC - 1);
 
     // (d) sudah dibayar (lunas): tidak batal
     const dNow = await getOrder(oD.id);
     assert.strictEqual(dNow.status, "baru", "pesanan lunas tidak boleh auto-cancel");
     assert.strictEqual(dNow.paymentStatus, "dibayar");
-    assert.strictEqual(await stockOf(5, "S", "Cream"), baseD - 1);
+    assert.strictEqual(await stockOf(5, "S", "Hitam"), baseD - 1);
 
     // (e) belum bayar tapi belum lewat deadline: utuh
     const eNow = await getOrder(oE.id);
@@ -530,7 +530,7 @@ async function t(name, fn) {
       phone: "081200007005",
     });
     assert.strictEqual(trE.body.order.status, "batal", "umur 2 jam > deadline 1 jam harus batal");
-    assert.strictEqual(await stockOf(2, "M", "Navy"), baseE, "stok E pulih");
+    assert.strictEqual(await stockOf(2, "M", "Hitam"), baseE, "stok E pulih");
 
     // Nilai di luar rentang di-clamp server ke 1–168; kembalikan default 24
     const clamp = await call(
@@ -707,7 +707,7 @@ async function t(name, fn) {
   await t("rewrite dispatch: /api/index.js?__p=<path> routes correctly", async () => {
     const res = await call("GET", "/api/index.js?__p=/api/bootstrap");
     assert.strictEqual(res.code, 200, JSON.stringify(res.body));
-    assert(Array.isArray(res.body.products) && res.body.products.length === 12);
+    assert(Array.isArray(res.body.products) && res.body.products.length === 9);
   });
 
   console.log("\nAll " + passed + " test groups passed.");

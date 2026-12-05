@@ -57,7 +57,7 @@ const server = http.createServer((req, res) => {
 
     const boot = await j("GET", "/api/bootstrap");
     assert.strictEqual(boot.code, 200);
-    assert.strictEqual(boot.body.products.length, 12);
+    assert.strictEqual(boot.body.products.length, 9);
     console.log("  PASS  GET /api/bootstrap over HTTP");
 
     const start = await j("POST", "/api/auth/register/start", {

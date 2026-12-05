@@ -1,5 +1,5 @@
 "use strict";
-/* LARAS production API — single router used by every endpoint file.
+/* RAWSTATE production API — single router used by every endpoint file.
  * Plain Node handlers (Vercel serverless compatible, no framework).
  *
  * Secrets come from env only: RESEND_API_KEY, ADMIN_PIN, DATABASE_URL.
@@ -555,7 +555,7 @@ async function epOrdersCreate(req, res, body) {
       state.seq = id + 1;
       const order = {
         id: id,
-        number: "LARAS-" + id,
+        number: "RAWSTATE-" + id,
         name: name,
         phone: phone,
         email: email,
