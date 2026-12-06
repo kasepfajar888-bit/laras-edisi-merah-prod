@@ -746,10 +746,60 @@ const ADMIN_PIN_MAX_FAILS = 5;
 const ADMIN_PIN_LOCK_MS = 15 * 60 * 1000;
 
 /* Throws { httpError } on config/auth failure; otherwise runs fn in a tx. */
+/* ---------------- admin persistent sessions ----------------
+ * "Remember this device": after a successful PIN login the client may
+ * exchange the PIN for a 30-day session token (raw token to the client,
+ * only its SHA-256 hash is stored, same pattern as buyer sessions).
+ * Later admin calls present it as the x-admin-session header instead of
+ * the PIN. Logout revokes the token server-side; changing or resetting
+ * the PIN revokes ALL admin sessions. */
+const ADMIN_SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
+const ADMIN_MAX_SESSIONS = 5;
+
+function givenAdminSession(req) {
+  return (
+    (req.headers &&
+      (req.headers["x-admin-session"] || req.headers["X-Admin-Session"])) ||
+    ""
+  );
+}
+
+function adminSessionValid(cfg, req) {
+  const token = givenAdminSession(req);
+  if (!token || !cfg || !Array.isArray(cfg.sessions)) return false;
+  const hash = auth.hashToken(token);
+  const now = Date.now();
+  return cfg.sessions.some((s) => s.tokenHash === hash && s.expiresAt > now);
+}
+
+function pruneAdminSessions(cfg, nowMs) {
+  cfg.sessions = (Array.isArray(cfg.sessions) ? cfg.sessions : []).filter(
+    (s) => s.expiresAt > nowMs
+  );
+}
+
 async function adminTx(req, fn) {
   const preState = await store.ensureSeeded(db);
   const cfg = preState.adminCfg || (preState.adminCfg = {});
   const nowMs = Date.now();
+  // A valid remembered-device session authorizes on its own (even while
+  // the PIN door is locked out — the lockout stops PIN guessing, and the
+  // session holder is already authenticated). An invalid/expired session
+  // token is rejected WITHOUT touching the PIN fail counter — unless the
+  // request also carries a PIN, in which case the PIN flow decides (so a
+  // stale stored token can never block a correct PIN login).
+  if (givenAdminSession(req) && adminSessionValid(cfg, req)) {
+    return db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      if (!process.env.ADMIN_PIN && !(state.adminCfg && state.adminCfg.pinHash))
+        throw { httpError: [500, "PIN admin belum dikonfigurasi di server."] };
+      return fn(state, s);
+    });
+  }
+  if (givenAdminSession(req) && !givenPin(req))
+    throw {
+      httpError: [401, "Sesi admin di perangkat ini sudah berakhir. Masuk lagi pakai PIN ya."],
+    };
   if (cfg.pinLockedUntil && cfg.pinLockedUntil > nowMs)
     throw {
       httpError: [
@@ -916,6 +966,51 @@ async function epAdminResetBuyer(req, res, body) {
   }
 }
 
+/* Exchange a valid PIN (or an existing session) for a fresh 30-day
+ * remembered-device session token. PIN attempts go through adminTx, so
+ * the lockout protects this door too. */
+async function epAdminSession(req, res) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      const cfg = state.adminCfg || (state.adminCfg = {});
+      const nowMs = Date.now();
+      pruneAdminSessions(cfg, nowMs);
+      const token = auth.newSessionToken();
+      cfg.sessions.push({
+        tokenHash: auth.hashToken(token),
+        createdAt: nowMs,
+        expiresAt: nowMs + ADMIN_SESSION_TTL,
+      });
+      while (cfg.sessions.length > ADMIN_MAX_SESSIONS) cfg.sessions.shift();
+      await s.set(store.KEYS.admin, cfg);
+      return { token: token, expiresAt: nowMs + ADMIN_SESSION_TTL };
+    });
+    return send(res, 200, { ok: true, adminSession: out.token, expiresAt: out.expiresAt });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+/* Revoke the presented session token (logout from this device). */
+async function epAdminLogout(req, res) {
+  try {
+    await adminTx(req, async (state, s) => {
+      const token = givenAdminSession(req);
+      if (token && state.adminCfg && Array.isArray(state.adminCfg.sessions)) {
+        const hash = auth.hashToken(token);
+        state.adminCfg.sessions = state.adminCfg.sessions.filter(
+          (x) => x.tokenHash !== hash
+        );
+        await s.set(store.KEYS.admin, state.adminCfg);
+      }
+      return {};
+    });
+    return send(res, 200, { ok: true });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
 /* ---------------- router ---------------- */
 
 /* Owner changes the admin PIN and/or the recovery email. Changing the PIN
@@ -935,6 +1030,7 @@ async function epAdminChangePin(req, res, body) {
         if (!(await adminPinOk(state, String(body.currentPin || ""))))
           throw { httpError: [400, "PIN saat ini salah."] };
         state.adminCfg.pinHash = await auth.hashPassword(newPin);
+        state.adminCfg.sessions = []; // PIN changed: sign out every device
       }
       if (email) state.adminCfg.email = email;
       await s.set(store.KEYS.admin, state.adminCfg);
@@ -988,6 +1084,7 @@ async function epAdminForgotVerify(req, res, body) {
         throw { httpError: [400, chk.error] };
       }
       state.adminCfg.pinHash = newHash;
+      state.adminCfg.sessions = []; // PIN reset: sign out every device
       state.otpCodes = state.otpCodes.filter((o) => o !== chk.otp);
       await s.set(store.KEYS.admin, state.adminCfg);
       await s.set(store.KEYS.otpCodes, state.otpCodes);
@@ -1060,6 +1157,8 @@ const ROUTES = {
   "POST /api/admin/verify-payment": epAdminVerifyPayment,
   "POST /api/admin/reset-buyer": epAdminResetBuyer,
   "POST /api/admin/change-pin": epAdminChangePin,
+  "POST /api/admin/session": epAdminSession,
+  "POST /api/admin/logout": epAdminLogout,
   "POST /api/admin/forgot/start": epAdminForgotStart,
   "POST /api/admin/forgot/verify": epAdminForgotVerify,
 };

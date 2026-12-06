@@ -112,6 +112,14 @@
       "destination": "/api/index.js?__p=/api/admin/change-pin"
     },
     {
+      "source": "/api/admin/session",
+      "destination": "/api/index.js?__p=/api/admin/session"
+    },
+    {
+      "source": "/api/admin/logout",
+      "destination": "/api/index.js?__p=/api/admin/logout"
+    },
+    {
       "source": "/api/admin/forgot/start",
       "destination": "/api/index.js?__p=/api/admin/forgot/start"
     },

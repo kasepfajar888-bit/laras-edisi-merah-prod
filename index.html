@@ -557,7 +557,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
 
 <!-- ADMIN MODAL -->
 <div class="modal" id="adminModal"><div class="modal-card" style="width:min(760px,100%)">
-  <div class="m-head"><h2>Panel Admin RAWSTATE</h2><button class="icon-btn" data-close="adminModal" aria-label="Tutup"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
+  <div class="m-head"><h2>Panel Admin RAWSTATE</h2><span style="flex:1"></span><button id="adminLogoutBtn" class="btn-black" style="padding:7px 14px;font-size:13px">Keluar</button><button class="icon-btn" data-close="adminModal" aria-label="Tutup"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
   <div class="m-body">
     <div class="admin-tabs">
       <button data-tab="products" class="on">Produk</button><button data-tab="orders">Pesanan Masuk</button><button data-tab="settings">Ongkir &amp; Pembayaran</button><button data-tab="buyers">Pembeli</button>
@@ -590,7 +590,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
    dan pengaturan dibaca/ditulis lewat API. PIN admin & password
    tidak pernah disimpan di client.
    ============================================================ */
-var LS={cart:'laras_merahprod_cart',token:'laras_merahprod_token',refs:'laras_merahprod_refs'};
+var LS={cart:'laras_merahprod_cart',token:'laras_merahprod_token',refs:'laras_merahprod_refs',adminSession:'laras_merahprod_adminsession'};
 var ADMIN_WA='6285863929641';
 function rp(n){return 'Rp '+Number(n||0).toLocaleString('id-ID')}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -624,6 +624,7 @@ function api(path,opts){
   opts=opts||{};
   var headers={'Content-Type':'application/json'};
   if(token)headers['Authorization']='Bearer '+token;
+  var asess=load(LS.adminSession,null);if(asess)headers['x-admin-session']=asess;
   if(opts.adminPin)headers['x-admin-pin']=opts.adminPin;
   return fetch('/api/'+path,{method:opts.method||(opts.body?'POST':'GET'),headers:headers,body:opts.body?JSON.stringify(opts.body):undefined})
   .then(function(r){return r.json().catch(function(){return {ok:false,error:'Respons server tidak valid.'};}).then(function(j){if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;});});
@@ -1386,7 +1387,7 @@ function refreshPinModal(){
   document.getElementById('pinForgotWrap').classList.add('hidden');
   document.getElementById('pinLabel').textContent='PIN Pemilik';
   document.getElementById('pinGo').textContent='Masuk Panel Admin';
-  document.getElementById('pinNote').textContent='PIN diperiksa langsung oleh server — tidak ada PIN yang tersimpan di perangkat ini.';
+  document.getElementById('pinNote').textContent='Sekali masuk, perangkat ini diingat 30 hari — buka web lagi langsung bisa masuk panel tanpa PIN. Pakai tombol Keluar di panel untuk mengakhiri sesi perangkat ini.';
   document.getElementById('pinErr').textContent='';
   document.getElementById('pinInput').value='';
 }
@@ -1395,6 +1396,8 @@ document.getElementById('pinGo').addEventListener('click',function(){
   if(!val){document.getElementById('pinErr').textContent='Isi PIN dulu ya.';return}
   api('admin/state',{adminPin:val}).then(function(j){
     adminPin=val;adminAuthed=true;
+    /* Ingat perangkat ini 30 hari: tukar PIN dengan token sesi server. */
+    api('admin/session',{adminPin:val}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){});
     applyAdminState(j);
     document.getElementById('pinErr').textContent='';closeModal('pinModal');renderAdmin();openModal('adminModal');
     toast('Selamat datang di Panel Admin.');
@@ -1603,7 +1606,11 @@ function renderAdmin(){
       body.currentPin=now;body.newPin=n1;
     }
     api('admin/change-pin',{adminPin:adminPin,body:body}).then(function(j){
-      adminEmail=j.adminEmail||em;if(body.newPin)adminPin=body.newPin;
+      adminEmail=j.adminEmail||em;
+      if(body.newPin){adminPin=body.newPin;
+        /* Ganti PIN mencabut sesi semua perangkat — perangkat ini daftar ulang pakai PIN baru. */
+        api('admin/session',{adminPin:body.newPin}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){save(LS.adminSession,null);});
+      }
       toast('Keamanan admin tersimpan.');renderAdmin();
     }).catch(function(e){toast(e.message);});
   });
@@ -1633,6 +1640,28 @@ api('bootstrap',{method:'GET'}).then(function(j){
   }
 }).catch(function(){toast('Gagal memuat data toko — cek koneksi lalu muat ulang halaman.');});
 
+/* Pulihkan sesi admin perangkat ini (login sekali, diingat 30 hari).
+ * Token tidak valid/kedaluwarsa → dibersihkan, pintu PIN seperti biasa. */
+if(load(LS.adminSession,null)){
+  api('admin/state').then(function(j){adminAuthed=true;applyAdminState(j);})
+  .catch(function(){save(LS.adminSession,null);});
+}
+
+</script>
+<script>
+/* ============ ADMIN SESSION — tombol Keluar (cabut sesi perangkat) ============ */
+(function(){
+  var btn=document.getElementById('adminLogoutBtn');
+  if(!btn)return;
+  btn.addEventListener('click',function(){
+    api('admin/logout').catch(function(){}).then(function(){
+      save(LS.adminSession,null);
+      adminPin='';adminAuthed=false;
+      closeModal('adminModal');
+      toast('Sudah keluar. Perangkat ini tidak diingat lagi — buka panel berikutnya pakai PIN.');
+    });
+  });
+})();
 </script>
 <script>
 /* ============ WEB PUSH — notif order baru ke perangkat admin ============ */
