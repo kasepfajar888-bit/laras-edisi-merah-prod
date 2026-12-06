@@ -542,7 +542,7 @@ function mapProduct(p){
   return {id:p.id,_srv:p,name:p.name,price:p.price,originalPrice:p.originalPrice,description:p.description||'',category:p.category||'',img:imgUrl(p.imageKey),colorPhotos:cp,sizes:(p.sizes||[]).slice(),colors:(p.colors||[]).map(function(c){return c.name}),weight:p.weightGrams||500,stock:stock,featured:('featured' in p)?!!p.featured:!!p.isFlashSale,isFlashSale:!!p.isFlashSale};
 }
 function setSrvProducts(list){srvProducts=list||[];products=srvProducts.map(mapProduct)}
-function prodById(id){return products.find(function(p){return p.id===Number(id)})}
+function prodById(id){return products.find(function(p){return String(p.id)===String(id)})}
 function colorImg(p,color){return (p&&color&&p.colorPhotos&&p.colorPhotos[color])||(p?p.img:'')}
 function hasZero(p){return Object.keys(p.stock).some(function(k){return p.stock[k]===0})}
 function totalStock(p){return Object.keys(p.stock).reduce(function(a,k){return a+p.stock[k]},0)}
@@ -1275,7 +1275,7 @@ function renderAdminOrders(to){
 }
 function buildSrvProducts(){
   return srvProducts.map(function(raw){
-    var mp=products.find(function(p){return p.id===raw.id});
+    var mp=products.find(function(p){return String(p.id)===String(raw.id)});
     if(!mp)return raw;
     var cp={};Object.keys(mp.colorPhotos||{}).forEach(function(c){if(mp.colorPhotos[c])cp[c]=mp.colorPhotos[c]});
     var variants=[];mp.sizes.forEach(function(s){mp.colors.forEach(function(c){variants.push({size:s,color:c,stock:mp.stock[c+'|'+s]||0})})});
