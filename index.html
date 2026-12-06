@@ -1506,15 +1506,17 @@ function renderAdmin(){
   var rateInputs=COURIERS.map(function(c){return '<div class="admin-item"><strong>'+esc(c[1])+'</strong>'+ZONES.map(function(z){return '<label style="font-size:12px">Tarif '+esc(ZONE_LABELS[z])+' / kg (Rp)</label><input type="number" min="0" data-rate="'+c[0]+'|'+z+'" value="'+((shipCfg.rates[c[0]]||{})[z]||0)+'">'}).join('')+'</div>'}).join('');
   var payInputs=['transfer','dana','ovo','gopay','qris'].map(function(k){return '<label style="font-size:12px">'+esc(PAY_LABELS[k])+' (teks tujuan pembayaran)</label><input data-paycfg="'+k+'" value="'+esc(payCfg[k]||'')+'">'}).join('');
   var dlP=payDeadlineParts();
-  payInputs+='<label style="font-size:12px">Batas waktu pembayaran — pesanan non-COD yang belum bayar otomatis dibatalkan lewat batas ini (stok kembali)</label><div style="display:flex;gap:8px">'
+  var dlInputs='<div style="display:flex;gap:8px">'
   +'<label style="font-size:12px;flex:1">Jam<input type="number" min="0" max="168" step="1" data-paycfg-deadline-h value="'+dlP.h+'"></label>'
   +'<label style="font-size:12px;flex:1">Menit<input type="number" min="0" max="59" step="1" data-paycfg-deadline-m value="'+dlP.m+'"></label>'
-  +'<label style="font-size:12px;flex:1">Detik<input type="number" min="0" max="59" step="1" data-paycfg-deadline-s value="'+dlP.s+'"></label></div>';
+  +'<label style="font-size:12px;flex:1">Detik<input type="number" min="0" max="59" step="1" data-paycfg-deadline-s value="'+dlP.s+'"></label></div>'
+  +'<p style="font-size:12px;color:#777;margin:8px 0 0">Pesanan non-COD yang belum bayar lewat batas ini otomatis dibatalkan dan stoknya kembali. COD tidak memakai timer ini.</p>';
   ts.innerHTML='<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em">Pengaturan Ongkir</h3>'+
   '<div class="admin-item"><label style="font-size:12px">Kota Asal Pengiriman</label><input data-set="originCity" value="'+esc(shipCfg.originCity||'')+'">'+
   '<label style="font-size:12px">Ambang Gratis Ongkir (Rp, 0 = nonaktif)</label><input type="number" min="0" data-set="freeThreshold" value="'+(shipCfg.freeThreshold||0)+'"></div>'+
   rateInputs+
   '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:16px">Tujuan Pembayaran (tampil di halaman pembayaran pembeli)</h3><div class="admin-item">'+payInputs+'</div>'+
+  '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:16px">Batas Waktu Pembayaran (Non-COD)</h3><div class="admin-item">'+dlInputs+'</div>'+
   '<button class="btn-black" id="saveSettings">Simpan Pengaturan</button>'+
   '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:20px">Keamanan Admin</h3><div class="admin-item">'+
   '<label style="font-size:12px">Email Pemilik (untuk lupa PIN)</label><input data-sec="email" type="email" value="'+esc(adminEmail)+'">'+
