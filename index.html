@@ -1461,13 +1461,39 @@ function adminOrderAction(o,act,btn){
   if(act==='done'){api('admin/order-status',{adminPin:adminPin,body:{orderId:o._id,status:'selesai',resi:r}}).then(function(){done('Pesanan '+o.number+' → Selesai')}).catch(function(e){toast(e.message)});}
   if(act==='cancel'){api('admin/order-status',{adminPin:adminPin,body:{orderId:o._id,status:'batal',resi:r}}).then(function(){done('Pesanan '+o.number+' dibatalkan')}).catch(function(e){toast(e.message)});}
 }
+function fmtTanggal(ts){
+  var d=new Date(ts);
+  return d.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+' • '+d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+' WIB';
+}
 function renderAdminOrders(to){
   to.innerHTML='';
   if(!adminOrders.length){to.innerHTML='<p style="font-size:14px;color:#666">Belum ada pesanan masuk.</p>';return}
-  adminOrders.forEach(function(o){
+  // Orders are grouped by what the admin needs to do with them, most urgent
+  // first: payment proofs waiting for verification, then the fulfilment
+  // pipeline (baru -> diproses -> dikirim -> selesai), cancelled last.
+  var groups=[
+    {key:'verifikasi',label:'PERLU VERIFIKASI PEMBAYARAN',color:'#8E1414',test:function(o){return o.payStatus==='Menunggu Verifikasi'&&o.statusKey!=='batal'}},
+    {key:'baru',label:'PESANAN BARU',color:'#0C0A08',test:function(o){return o.statusKey==='baru'&&o.payStatus!=='Menunggu Verifikasi'}},
+    {key:'diproses',label:'SEDANG DIPROSES',color:'#0C0A08',test:function(o){return o.statusKey==='diproses'}},
+    {key:'dikirim',label:'LAGI DIKIRIM',color:'#0C0A08',test:function(o){return o.statusKey==='dikirim'}},
+    {key:'selesai',label:'SELESAI',color:'#0C0A08',test:function(o){return o.statusKey==='selesai'}},
+    {key:'batal',label:'BATAL / CANCEL',color:'#5A5348',test:function(o){return o.statusKey==='batal'}}
+  ];
+  groups.forEach(function(g){
+    var list=adminOrders.filter(g.test);
+    if(!list.length)return;
+    var hd=document.createElement('div');
+    hd.style.cssText='display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px;padding:10px 12px;background:'+g.color+';color:#fff;font-size:13px;font-weight:800;letter-spacing:.08em';
+    hd.innerHTML='<span>'+g.label+'</span><span>'+list.length+' pesanan</span>';
+    to.appendChild(hd);
+    list.forEach(function(o){to.appendChild(buildOrderCard(o))});
+  });
+}
+function buildOrderCard(o){
     var d=document.createElement('div');d.className='order-item';
-    var h='<div style="white-space:pre-wrap">'+esc(orderText(o))+'\nWaktu: '+new Date(o.ts).toLocaleString('id-ID')+'</div>';
-    if(o.statusKey==='batal')h+='<div style="font-size:12px;font-weight:800;color:#b00;margin-top:6px">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+(o.cancelledAt?' • '+new Date(o.cancelledAt).toLocaleString('id-ID'):'')+'</div>';
+    var h='<div style="font-size:12.5px;font-weight:800;letter-spacing:.03em;color:#8E1414;margin-bottom:6px">'+esc(fmtTanggal(o.ts))+'</div>';
+    h+='<div style="white-space:pre-wrap">'+esc(orderText(o))+'</div>';
+    if(o.statusKey==='batal')h+='<div style="font-size:12px;font-weight:800;color:#b00;margin-top:6px">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+(o.cancelledAt?' • '+esc(fmtTanggal(o.cancelledAt)):'')+'</div>';
     if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar '+esc(o.number)+'">';
     h+='<label style="font-size:12px;font-weight:800">Nomor Resi (wajib diisi untuk status Dikirim)</label><input data-resi value="'+esc(o.resi||'')+'" placeholder="Contoh: JP1234567890">';
     h+='<div class="admin-btns">';
@@ -1480,8 +1506,7 @@ function renderAdminOrders(to){
     h+='</div>';
     d.innerHTML=h;
     d.querySelectorAll('[data-act]').forEach(function(b){b.addEventListener('click',function(){adminOrderAction(o,b.dataset.act,b)})});
-    to.appendChild(d);
-  });
+    return d;
 }
 function buildSrvProducts(){
   return srvProducts.map(function(raw){
