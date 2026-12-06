@@ -1447,7 +1447,9 @@ function reloadAdmin(){
 document.querySelectorAll('.admin-tabs button').forEach(function(b){b.addEventListener('click',function(){
   document.querySelectorAll('.admin-tabs button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
   ['products','orders','settings','buyers'].forEach(function(t){document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab)});
-  renderAdmin();
+  // Always refetch from the server on a tab switch so a panel left open
+  // never shows a stale order list (new orders arrive while it sits open).
+  reloadAdmin().catch(function(e){toast(e.message)});
 })});
 function adminOrderAction(o,act,btn){
   var card=btn.closest('.order-item');var resiInp=card?card.querySelector('[data-resi]'):null;var r=resiInp?resiInp.value.trim():'';
