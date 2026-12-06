@@ -918,7 +918,26 @@ async function epAdminOrderStatus(req, res, body) {
           httpError: [400, "Isi nomor resi dulu sebelum ubah status ke Dikirim ya."],
         };
       if (resiIn) order.resi = resiIn;
+      const prevStatus = order.status;
       order.status = status;
+      // Manual cancel BEFORE shipping returns the reserved variant stock,
+      // exactly like the payment-deadline auto-cancel sweep. Guarded by the
+      // previous status so re-saving "batal" never restores stock twice,
+      // and orders already shipped/completed keep their stock consumed.
+      if (
+        status === "batal" &&
+        prevStatus !== "batal" &&
+        (prevStatus === "baru" || prevStatus === "diproses")
+      ) {
+        order.cancelledAt = Date.now();
+        for (const it of order.items || []) {
+          const p = state.products.find((x) => x.id === Number(it.productId));
+          if (!p) continue;
+          const v = p.variants.find((x) => x.size === it.size && x.color === it.color);
+          if (v) v.stock += Math.max(0, Math.floor(Number(it.qty) || 0));
+        }
+        await s.set(store.KEYS.products, state.products);
+      }
       await s.set(store.KEYS.orders, state.orders);
       return { order: order };
     });
