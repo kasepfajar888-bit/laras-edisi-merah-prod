@@ -684,7 +684,7 @@ function prodCard(p){
 var sortMode='featured';
 var SORT_LABELS={featured:'Featured',newest:'Newest','price-asc':'Price: Low to High','price-desc':'Price: High to Low'};
 var flt={dept:[],cat:[],price:0,status:[]};
-function deptOf(p){return p.category==='Topi'?'Accessories':(p.category==='Hoodie'||p.category==='Crewneck'||p.category==='Jaket')?'Outerwear':'Tops'}
+function deptOf(p){return (p.category==='Topi'||p.category==='Aksesoris')?'Accessories':(p.category==='Hoodie'||p.category==='Crewneck'||p.category==='Jaket')?'Outerwear':'Tops'}
 function statusKeys(p){
   var ks=[];
   var ids=products.map(function(x){return Number(x.id)}).sort(function(a,b){return b-a}).slice(0,4);
@@ -1479,15 +1479,13 @@ function buildSrvProducts(){
 }
 function renderAdmin(){
   var tp=document.getElementById('tab-products');tp.innerHTML='';
-  var npCats=[];products.forEach(function(p){if(p.category&&npCats.indexOf(p.category)<0)npCats.push(p.category)});
   var npBox=document.createElement('div');npBox.className='admin-item';npBox.style.cssText='border:1.5px dashed #8E1414;padding:12px;margin-bottom:14px';
   npBox.innerHTML='<h3 style="margin:0 0 10px;font-size:14px;letter-spacing:.08em">+ TAMBAH PRODUK BARU</h3>'+
   '<label>Nama produk</label><input id="npName" placeholder="cth: Kaos Skull Baru">'+
   '<label>Harga (Rp)</label><input id="npPrice" type="number" min="0" placeholder="cth: 199000">'+
   '<label>Harga coret (Rp, kosongkan kalau tidak promo)</label><input id="npOrig" type="number" min="0" placeholder="cth: 249000">'+
-  '<label>Kategori (menentukan filter toko)</label><select id="npCatSel">'+npCats.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+'</option>'}).join('')+'<option value="__new">+ Kategori baru...</option></select>'+
-  '<input id="npCatNew" placeholder="Tulis kategori baru, cth: Celana" style="display:none;margin-top:6px">'+
-  '<p style="font-size:11.5px;color:#777;margin:6px 0 0">Department otomatis: Topi = Accessories; Hoodie/Crewneck/Jaket = Outerwear; lainnya = Tops. Tulis kategori persis sama (huruf besar/kecil sama) biar tidak misah.</p>'+
+  '<label>Kategori (tinggal pilih, menentukan filter toko)</label><select id="npCatSel"><option value="Kaos">Kaos</option><option value="Longsleeve">Longsleeve</option><option value="Kemeja">Kemeja</option><option value="Hoodie">Hoodie</option><option value="Crewneck">Crewneck</option><option value="Jaket">Jaket</option><option value="Topi">Topi</option><option value="Aksesoris">Aksesoris</option></select>'+
+  '<p style="font-size:11.5px;color:#777;margin:6px 0 0">Department otomatis ngikut kategori: Topi/Aksesoris = Accessories; Hoodie/Crewneck/Jaket = Outerwear; Kaos/Longsleeve/Kemeja = Tops.</p>'+
   '<label>Deskripsi</label><textarea id="npDesc" rows="2" placeholder="Deskripsi singkat produk"></textarea>'+
   '<label>Foto utama (data URL / path)</label><input id="npImg" placeholder="Pilih file foto di bawah, atau tempel data URL"><input type="file" accept="image/*" id="npImgFile" style="border:0;padding:4px 0">'+
   '<label>Ukuran (pisahkan koma)</label><input id="npSizes" value="S,M,L,XL">'+
@@ -1499,15 +1497,14 @@ function renderAdmin(){
   '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="npFlash" style="width:auto"> Flash Sale (status Limited di filter)</label>'+
   '<button class="btn-black" id="npAdd" style="margin-top:10px;width:100%">+ Tambah Produk</button>';
   tp.appendChild(npBox);
-  var npCatSel=npBox.querySelector('#npCatSel'),npCatNew=npBox.querySelector('#npCatNew');
-  npCatSel.addEventListener('change',function(){npCatNew.style.display=npCatSel.value==='__new'?'block':'none'});
+  var npCatSel=npBox.querySelector('#npCatSel');
   npBox.querySelector('#npImgFile').addEventListener('change',function(){var f=this.files&&this.files[0];if(!f)return;var rd=new FileReader();rd.onload=function(){npBox.querySelector('#npImg').value=rd.result};rd.readAsDataURL(f)});
   npBox.querySelector('#npAdd').addEventListener('click',function(){
     var q=function(id){return npBox.querySelector(id)};
     var name=q('#npName').value.trim();if(!name){toast('Nama produk wajib diisi');return}
     var price=Number(q('#npPrice').value)||0;if(!(price>0)){toast('Harga wajib diisi');return}
-    var cat=npCatSel.value==='__new'?npCatNew.value.trim():npCatSel.value;
-    if(!cat){toast('Kategori wajib diisi');return}
+    var cat=npCatSel.value;
+    if(!cat){toast('Kategori wajib dipilih');return}
     var sizes=q('#npSizes').value.split(',').map(function(s){return s.trim()}).filter(Boolean);if(!sizes.length)sizes=['All Size'];
     var cols=q('#npColors').value.split(',').map(function(s){return s.trim()}).filter(Boolean);if(!cols.length)cols=['Hitam'];
     var hex=q('#npHex').value||'#26221f';
