@@ -32,6 +32,8 @@ function defaultPayCfg() {
     gopay: "0858-6392-9641 a.n. RAWSTATE",
     qris: "Kode QRIS RAWSTATE — minta kode QR-nya ke admin lewat WhatsApp (0858-6392-9641), lalu scan dan bayar pas nominal total pesanan.",
     deadlineHours: 24,
+    deadlineMinutes: 0,
+    deadlineSeconds: 0,
   };
 }
 

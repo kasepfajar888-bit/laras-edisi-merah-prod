@@ -506,7 +506,7 @@ var PAYSTATUS_ID={belum_bayar:'Belum Bayar',menunggu_verifikasi:'Menunggu Verifi
 /* ============ STATE ============ */
 var products=[],srvProducts=[],orders=[],ratings=[],buyers=[],adminOrders=[];
 var shipCfg={originCity:'Bandung, Jawa Barat',freeThreshold:300000,rates:JSON.parse(JSON.stringify(DEFAULT_RATES))};
-var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24};
+var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24,deadlineMinutes:0,deadlineSeconds:0};
 var cart=load(LS.cart,[]);
 var token=load(LS.token,null); var me=null;
 var adminPin='',adminAuthed=false,adminEmail='';
@@ -757,8 +757,9 @@ function fallbackCopy(txt,msg){var ta=document.createElement('textarea');ta.valu
 document.getElementById('waBtn').addEventListener('click',sendWA);
 document.getElementById('copyBtn').addEventListener('click',copyOrder);
 /* BATAS WAKTU PEMBAYARAN — countdown dari createdAt + payCfg.deadlineHours */
-function payDeadlineHours(){var h=Number(payCfg&&payCfg.deadlineHours);return (isFinite(h)&&h>=1&&h<=168)?h:24}
-function payDeadlineTs(o){return (o.ts||0)+payDeadlineHours()*3600*1000}
+function payDeadlineParts(){var pc=payCfg||{};function p(v,mx){var n=Number(v);return isFinite(n)?Math.min(mx,Math.max(0,Math.round(n))):0}return {h:p(pc.deadlineHours,168),m:p(pc.deadlineMinutes,59),s:p(pc.deadlineSeconds,59)}}
+function payDeadlineMs(){var p=payDeadlineParts();var t=p.h*3600+p.m*60+p.s;return (t>=1?t:24*3600)*1000}
+function payDeadlineTs(o){return (o.ts||0)+payDeadlineMs()}
 function isPayable(o){return o.payKey!=='cod'&&o.payStatusKey==='belum_bayar'&&o.statusKey!=='batal'}
 function fmtCountdown(ms){
   if(ms<0)ms=0;
@@ -1281,7 +1282,11 @@ function renderAdmin(){
   var ts=document.getElementById('tab-settings');
   var rateInputs=COURIERS.map(function(c){return '<div class="admin-item"><strong>'+esc(c[1])+'</strong>'+ZONES.map(function(z){return '<label style="font-size:12px">Tarif '+esc(ZONE_LABELS[z])+' / kg (Rp)</label><input type="number" min="0" data-rate="'+c[0]+'|'+z+'" value="'+((shipCfg.rates[c[0]]||{})[z]||0)+'">'}).join('')+'</div>'}).join('');
   var payInputs=['transfer','dana','ovo','gopay','qris'].map(function(k){return '<label style="font-size:12px">'+esc(PAY_LABELS[k])+' (teks tujuan pembayaran)</label><input data-paycfg="'+k+'" value="'+esc(payCfg[k]||'')+'">'}).join('');
-  payInputs+='<label style="font-size:12px">Batas waktu pembayaran (jam) — pesanan non-COD yang belum bayar otomatis dibatalkan lewat batas ini (stok kembali)</label><input type="number" min="1" max="168" step="1" data-paycfg-deadline value="'+payDeadlineHours()+'">';
+  var dlP=payDeadlineParts();
+  payInputs+='<label style="font-size:12px">Batas waktu pembayaran — pesanan non-COD yang belum bayar otomatis dibatalkan lewat batas ini (stok kembali)</label><div style="display:flex;gap:8px">'
+  +'<label style="font-size:12px;flex:1">Jam<input type="number" min="0" max="168" step="1" data-paycfg-deadline-h value="'+dlP.h+'"></label>'
+  +'<label style="font-size:12px;flex:1">Menit<input type="number" min="0" max="59" step="1" data-paycfg-deadline-m value="'+dlP.m+'"></label>'
+  +'<label style="font-size:12px;flex:1">Detik<input type="number" min="0" max="59" step="1" data-paycfg-deadline-s value="'+dlP.s+'"></label></div>';
   ts.innerHTML='<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em">Pengaturan Ongkir</h3>'+
   '<div class="admin-item"><label style="font-size:12px">Kota Asal Pengiriman</label><input data-set="originCity" value="'+esc(shipCfg.originCity||'')+'">'+
   '<label style="font-size:12px">Ambang Gratis Ongkir (Rp, 0 = nonaktif)</label><input type="number" min="0" data-set="freeThreshold" value="'+(shipCfg.freeThreshold||0)+'"></div>'+
@@ -1299,7 +1304,8 @@ function renderAdmin(){
     ts.querySelectorAll('[data-set]').forEach(function(inp){if(inp.dataset.set==='originCity')cfg.originCity=inp.value.trim()||cfg.originCity;if(inp.dataset.set==='freeThreshold')cfg.freeThreshold=Math.max(0,Number(inp.value)||0)});
     ts.querySelectorAll('[data-rate]').forEach(function(inp){var parts=inp.dataset.rate.split('|');if(!cfg.rates[parts[0]])cfg.rates[parts[0]]={};cfg.rates[parts[0]][parts[1]]=Number(inp.value)||0});
     var pcfg={};ts.querySelectorAll('[data-paycfg]').forEach(function(inp){pcfg[inp.dataset.paycfg]=inp.value.trim()});
-    var dlInp=ts.querySelector('[data-paycfg-deadline]');var dl=dlInp?Number(dlInp.value):NaN;pcfg.deadlineHours=(isFinite(dl)&&dl>=1&&dl<=168)?Math.round(dl):24;
+    function dlPart(sel,mx){var el=ts.querySelector(sel);var n=el?Number(el.value):NaN;return isFinite(n)?Math.min(mx,Math.max(0,Math.round(n))):0}
+    pcfg.deadlineHours=dlPart('[data-paycfg-deadline-h]',168);pcfg.deadlineMinutes=dlPart('[data-paycfg-deadline-m]',59);pcfg.deadlineSeconds=dlPart('[data-paycfg-deadline-s]',59);
     api('admin/save-settings',{adminPin:adminPin,body:{shipCfg:cfg,payCfg:pcfg}}).then(function(j){
       if(j.shipCfg)shipCfg=j.shipCfg;if(j.payCfg)payCfg=j.payCfg;
       fillCouriers();renderSummary();toast('Pengaturan tersimpan di server');

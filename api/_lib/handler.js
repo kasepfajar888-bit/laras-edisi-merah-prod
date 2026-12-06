@@ -421,16 +421,28 @@ async function epForgotVerify(req, res, body) {
 /* ---------------- payment deadline / auto-cancel ---------------- */
 
 const DEFAULT_PAY_DEADLINE_HOURS = 24;
-const PAY_DEADLINE_MIN_HOURS = 1;
 const PAY_DEADLINE_MAX_HOURS = 168;
 const AUTO_CANCEL_REASON = "melewati batas waktu pembayaran";
 
-/* Effective deadline from payCfg; missing/invalid falls back to 24 jam. */
+/* Effective deadline from payCfg (jam + menit + detik); total tidak valid
+ * (kurang dari 1 detik atau lebih dari 168 jam) falls back to 24 jam. */
+function payDeadlineParts(pc) {
+  pc = pc || {};
+  function part(v, max) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.round(n))) : 0;
+  }
+  return {
+    h: part(pc.deadlineHours, PAY_DEADLINE_MAX_HOURS),
+    m: part(pc.deadlineMinutes, 59),
+    s: part(pc.deadlineSeconds, 59),
+  };
+}
 function payDeadlineMs(state) {
-  const h = Number(state.payCfg && state.payCfg.deadlineHours);
-  const ok =
-    Number.isFinite(h) && h >= PAY_DEADLINE_MIN_HOURS && h <= PAY_DEADLINE_MAX_HOURS;
-  return (ok ? h : DEFAULT_PAY_DEADLINE_HOURS) * 60 * 60 * 1000;
+  const p = payDeadlineParts(state.payCfg);
+  const totalSec = p.h * 3600 + p.m * 60 + p.s;
+  const ok = totalSec >= 1 && totalSec <= PAY_DEADLINE_MAX_HOURS * 3600;
+  return (ok ? totalSec : DEFAULT_PAY_DEADLINE_HOURS * 3600) * 1000;
 }
 
 /* Auto-cancel pesanan yang melewati batas waktu pembayaran. Syarat semua:
@@ -787,13 +799,15 @@ async function epAdminSaveSettings(req, res, body) {
       }
       if (body.payCfg && typeof body.payCfg === "object") {
         const pc = Object.assign({}, body.payCfg);
-        const dh = Number(pc.deadlineHours);
-        pc.deadlineHours = Number.isFinite(dh)
-          ? Math.min(
-              PAY_DEADLINE_MAX_HOURS,
-              Math.max(PAY_DEADLINE_MIN_HOURS, Math.round(dh))
-            )
-          : DEFAULT_PAY_DEADLINE_HOURS;
+        function clampPart(v, max, dflt) {
+          const n = Number(v);
+          return Number.isFinite(n)
+            ? Math.min(max, Math.max(0, Math.round(n)))
+            : dflt;
+        }
+        pc.deadlineHours = clampPart(pc.deadlineHours, PAY_DEADLINE_MAX_HOURS, DEFAULT_PAY_DEADLINE_HOURS);
+        pc.deadlineMinutes = clampPart(pc.deadlineMinutes, 59, 0);
+        pc.deadlineSeconds = clampPart(pc.deadlineSeconds, 59, 0);
         state.payCfg = pc;
         await s.set(store.KEYS.pay, state.payCfg);
       }
