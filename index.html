@@ -703,6 +703,26 @@ function prodCard(p){
     renderFavCount();
     var fm=document.getElementById('favModal');if(fm&&fm.classList.contains('open'))renderFavGrid();
   });
+  /* "+ Cart" is a real quick-add: it puts ONE piece in the cart with the
+   * default variant (same first in-stock color/size the detail page would
+   * preselect), then opens the cart drawer so the buyer sees exactly which
+   * variant went in and can adjust or remove it there. */
+  var ac=b.querySelector('.addcart');
+  if(totalStock(p)===0){ac.textContent='Stok Habis';ac.style.textDecoration='none';ac.style.opacity='.55'}
+  ac.addEventListener('click',function(e){
+    e.stopPropagation();
+    if(totalStock(p)===0){toast('Stok produk ini habis');return}
+    var color=p.colors.find(function(c){return p.sizes.some(function(z){return (p.stock[c+'|'+z]||0)>0})})||p.colors[0];
+    var size=p.sizes.find(function(z){return (p.stock[color+'|'+z]||0)>0})||p.sizes[0];
+    var stock=p.stock[color+'|'+size]||0;
+    var key=p.id+'|'+color+'|'+size;
+    var ex=cart.find(function(i){return i.key===key});
+    if(ex){if(ex.qty>=stock){toast('Stok varian ini sudah maksimal di keranjang');openDrawer();return}ex.qty+=1}
+    else{cart.push({key:key,id:p.id,name:p.name,img:colorImg(p,color),price:p.price,color:color,size:size,qty:1,weight:p.weight||500})}
+    save(LS.cart,cart);renderCart();
+    toast('Masuk keranjang: '+p.name+' ('+color+', Uk. '+size+')');
+    openDrawer();
+  });
   return b;
 }
 var sortMode='featured';
