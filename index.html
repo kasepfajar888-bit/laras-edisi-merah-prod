@@ -280,6 +280,8 @@ header.scrolled{background:#8E1414;color:#fff;border-bottom:1px solid #5E0D0D}
 .copy{color:#fff}
 
 footer{background:#0C0A08}
+footer{transition:background .45s ease}
+footer.red{background:#8E1414}
 header.scrolled .wordmark img.lg-light{display:block!important}
 header.scrolled .wordmark img.lg-dark{display:none!important}
 </style>
@@ -726,6 +728,7 @@ function renderProducts(){
 }
 /* HEADER + HERO */
 window.addEventListener('scroll',function(){document.getElementById('siteHeader').classList.toggle('scrolled',window.scrollY>40)},{passive:true});
+(function(){var ft=document.querySelector('footer');if(!ft||!('IntersectionObserver' in window))return;var io=new IntersectionObserver(function(es){es.forEach(function(e){ft.classList.toggle('red',e.isIntersecting)})},{threshold:.12});io.observe(ft);})();
 document.getElementById('burger').addEventListener('click',function(){document.getElementById('mobileMenu').classList.toggle('open')});
 document.querySelectorAll('#mobileMenu a').forEach(function(a){a.addEventListener('click',function(){document.getElementById('mobileMenu').classList.remove('open')})});
 var slides=document.querySelectorAll('.hero .slide'),dots=document.querySelectorAll('.hero-dots button'),curSlide=0,heroTimer=null;
