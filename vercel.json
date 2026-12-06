@@ -8,6 +8,26 @@
       "destination": "/api/index.js?__p=/api/bootstrap"
     },
     {
+      "source": "/icon-192.png",
+      "destination": "/api/index.js?__p=/icon-192.png"
+    },
+    {
+      "source": "/icon-512.png",
+      "destination": "/api/index.js?__p=/icon-512.png"
+    },
+    {
+      "source": "/api/push/vapid-public-key",
+      "destination": "/api/index.js?__p=/api/push/vapid-public-key"
+    },
+    {
+      "source": "/api/push/subscribe",
+      "destination": "/api/index.js?__p=/api/push/subscribe"
+    },
+    {
+      "source": "/api/push/unsubscribe",
+      "destination": "/api/index.js?__p=/api/push/unsubscribe"
+    },
+    {
       "source": "/api/auth/register/start",
       "destination": "/api/index.js?__p=/api/auth/register/start"
     },

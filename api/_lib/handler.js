@@ -11,6 +11,8 @@ const store = require("./store");
 const auth = require("./auth");
 const mail = require("./mail");
 const shipping = require("./shipping");
+const push = require("./push");
+const icons = require("./icons");
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_TTL = 10 * 60 * 1000; // 10 minutes
@@ -601,6 +603,8 @@ async function epOrdersCreate(req, res, body) {
     if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
     throw e;
   }
+  // Admin device notification (Web Push) — never blocks or breaks checkout.
+  await push.notifyNewOrder(out.order);
   return send(res, 200, { ok: true, order: out.order, products: out.products });
 }
 
@@ -995,8 +999,42 @@ async function epAdminForgotVerify(req, res, body) {
   return send(res, 200, { ok: true });
 }
 
+/* ---------------- web push (admin order notifications) ---------------- */
+
+async function epPushVapidKey(req, res) {
+  const vapid = await push.getVapid();
+  return send(res, 200, { ok: true, publicKey: vapid.publicKey });
+}
+
+async function epPushSubscribe(req, res, body) {
+  try {
+    const out = await adminTx(req, async () => {
+      const count = await push.saveSub(body && body.subscription);
+      return { count: count };
+    });
+    return send(res, 200, { ok: true, devices: out.count });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+async function epPushUnsubscribe(req, res, body) {
+  try {
+    const out = await adminTx(req, async () => {
+      const count = await push.removeSub(body && body.endpoint);
+      return { count: count };
+    });
+    return send(res, 200, { ok: true, devices: out.count });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
 const ROUTES = {
   "GET /api/bootstrap": epBootstrap,
+  "GET /api/push/vapid-public-key": epPushVapidKey,
+  "POST /api/push/subscribe": epPushSubscribe,
+  "POST /api/push/unsubscribe": epPushUnsubscribe,
   "POST /api/bootstrap": epBootstrap,
   "POST /api/auth/register/start": epRegisterStart,
   "POST /api/auth/register/verify": epRegisterVerify,
@@ -1034,6 +1072,18 @@ async function handler(req, res) {
     if (rewritten) path = rewritten.replace(/\/+$/, "") || "/";
     if (path === "/api" || path === "/api/index" || path === "/api/index.js") {
       return send(res, 200, { ok: true, service: "laras-prod" });
+    }
+    if (path === "/icon-192.png" || path === "/icon-512.png") {
+      const buf = Buffer.from(
+        path === "/icon-192.png" ? icons.ICON_192 : icons.ICON_512,
+        "base64"
+      );
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": buf.length,
+        "Cache-Control": "public, max-age=86400",
+      });
+      return res.end(buf);
     }
     const route = ROUTES[req.method + " " + path];
     if (!route) return fail(res, 404, "Endpoint tidak ditemukan.");

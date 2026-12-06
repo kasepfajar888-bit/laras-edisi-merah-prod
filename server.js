@@ -35,6 +35,15 @@ const http = require("http");
 const handler = require("./api/_lib/handler");
 const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"));
 
+/* Static PWA assets (Vercel serves these from the project root itself;
+ * the portable server must do it explicitly). */
+const STATIC_FILES = {
+  "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
+  "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
+};
+/* Icons are served by the API handler (base64 in api/_lib/icons.js). */
+const HANDLER_FILES = ["/icon-192.png", "/icon-512.png"];
+
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 
@@ -43,6 +52,25 @@ const server = http.createServer((req, res) => {
   if (url.startsWith("/api/") || url === "/api") {
     handler(req, res);
     return;
+  }
+  if (HANDLER_FILES.indexOf(url.split("?")[0]) >= 0) {
+    req.url = "/api/index.js?__p=" + encodeURIComponent(url.split("?")[0]);
+    handler(req, res);
+    return;
+  }
+  if ((req.method === "GET" || req.method === "HEAD") && STATIC_FILES[url.split("?")[0]]) {
+    const [file, type] = STATIC_FILES[url.split("?")[0]];
+    try {
+      const data = fs.readFileSync(path.join(__dirname, file));
+      res.writeHead(200, {
+        "Content-Type": type,
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+      });
+      return res.end(req.method === "HEAD" ? undefined : data);
+    } catch (_) {
+      /* fall through to the SPA */
+    }
   }
   if (req.method === "GET" || req.method === "HEAD") {
     // Single-page storefront: every non-API page route serves index.html,
