@@ -232,6 +232,17 @@ header.scrolled .wordmark img.lg-light{display:none!important}header.scrolled .w
 .prod .was{color:#9a917f;text-decoration:line-through;font-weight:600;margin-right:6px;font-size:13px}
 .prod .addcart{font-weight:700;letter-spacing:.1em;font-size:13px;text-transform:uppercase;text-decoration:underline;text-underline-offset:4px;white-space:nowrap}
 .prod .bdg{min-height:18px;margin-top:2px;text-align:left}
+.shop-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+.goods-count{font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase}
+.sort-wrap{position:relative}
+.sort-btn{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff;border:1px solid #14100c;color:#14100c;padding:10px 14px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;font-size:12px;cursor:pointer;min-width:220px}
+.sort-panel{position:absolute;right:0;top:calc(100% + 6px);width:290px;max-width:86vw;background:#333;color:#fff;z-index:60;padding:8px 0;box-shadow:0 12px 32px rgba(0,0,0,.35);display:none}
+.sort-panel.open{display:block}
+.sort-panel label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;cursor:pointer;font-size:15px;letter-spacing:.06em;text-transform:uppercase}
+.sort-panel input{position:absolute;opacity:0;pointer-events:none}
+.radio-dot{width:20px;height:20px;border:2px solid #bbb;border-radius:50%;flex:none;position:relative}
+.sort-panel input:checked + .radio-dot{border-color:#fff}
+.sort-panel input:checked + .radio-dot::after{content:'';position:absolute;inset:3px;background:#fff;border-radius:50%}
 header{background:#0C0A08}
 header.scrolled{background:#8E1414;color:#fff;border-bottom:1px solid #5E0D0D}
 .btn-black{background:#0C0A08;border-color:#0C0A08}
@@ -253,6 +264,10 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7L5 3H2"/><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/></svg>
       <span class="cart-count" data-cart-count>0</span>
     </button>
+    <button class="icon-btn" id="favBtnM" aria-label="Favorit">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+      <span class="cart-count" data-fav-count style="display:none">0</span>
+    </button>
   </div>
   <nav class="main">
     <a href="#beranda">Beranda</a><a href="#toko">Toko</a><a href="#jurnal">Jurnal</a><a href="#lookbook">Lookbook</a><a href="#" class="orders-link">Pesanan Saya</a><a href="#" class="account-link">Akun Saya</a>
@@ -264,6 +279,10 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7L5 3H2"/><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/></svg>
       <span class="cart-count" data-cart-count>0</span>
     </button>
+    <button class="icon-btn" id="favBtn" aria-label="Favorit">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+      <span class="cart-count" data-fav-count style="display:none">0</span>
+    </button>
     <span class="pill">IDR</span>
     <button class="icon-btn burger" id="burger" aria-label="Menu">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
@@ -271,6 +290,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
   </div>
 </header>
 <div class="mobile-menu" id="mobileMenu">
+  <a href="#" id="favMenuLink">Favorit</a>
   <a href="#beranda">Beranda</a><a href="#toko">Toko</a><a href="#jurnal">Jurnal</a><a href="#lookbook">Lookbook</a><a href="#" class="orders-link">Pesanan Saya</a><a href="#" class="account-link">Akun Saya</a><a href="#tentang">Tentang</a><a href="#kontak">Kontak</a>
 </div>
 
@@ -297,11 +317,22 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
 <!-- FEATURED PRODUCTS -->
 <section class="red-sec" id="toko">
   <h2 class="sec-title big">Featured Products</h2>
+  <div class="shop-bar">
+    <span class="goods-count" id="goodsCount"></span>
+    <div class="sort-wrap">
+      <button type="button" class="sort-btn" id="sortBtn"><span id="sortLabel">Featured</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="sort-panel" id="sortPanel">
+        <label><span>Featured</span><input type="radio" name="sortOpt" value="featured" checked><span class="radio-dot"></span></label>
+        <label><span>Newest</span><input type="radio" name="sortOpt" value="newest"><span class="radio-dot"></span></label>
+        <label><span>Price: Low to High</span><input type="radio" name="sortOpt" value="price-asc"><span class="radio-dot"></span></label>
+        <label><span>Price: High to Low</span><input type="radio" name="sortOpt" value="price-desc"><span class="radio-dot"></span></label>
+      </div>
+    </div>
+  </div>
   <div class="prod-grid" id="featuredGrid"></div>
 </section>
 
-<!-- LATEST PRODUCTS -->
-<section class="red-sec">
+<section class="red-sec" id="latestSec">
   <h2 class="sec-title big">Latest Products</h2>
   <div class="prod-grid" id="latestGrid"></div>
 </section>
@@ -362,6 +393,13 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
 </div></div>
 
 <!-- PRODUCT DETAIL MODAL -->
+<div class="modal" id="favModal"><div class="modal-card" style="width:min(720px,100%)">
+  <div class="m-head"><h2>Favorit Saya</h2><button class="icon-btn" data-close="favModal" aria-label="Tutup"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
+  <div class="m-body">
+    <div class="prod-grid" id="favGrid"></div>
+    <div class="empty" id="favEmpty">Belum ada produk favorit.<br>Tap ikon hati di foto produk untuk menandai favoritmu.</div>
+  </div>
+</div></div>
 <div class="modal" id="detailModal"><div class="modal-card">
   <div class="m-head"><h2>Detail Produk</h2><button class="icon-btn" data-close="detailModal" aria-label="Tutup"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
   <div class="m-body">
@@ -592,15 +630,32 @@ function prodCard(p){
     var f=load('laras_merahprod_favs',[]);var i=f.indexOf(String(p.id));
     if(i>=0){f.splice(i,1);fv.classList.remove('on')}else{f.push(String(p.id));fv.classList.add('on')}
     save('laras_merahprod_favs',f);
+    renderFavCount();
+    var fm=document.getElementById('favModal');if(fm&&fm.classList.contains('open'))renderFavGrid();
   });
   return b;
 }
+var sortMode='featured';
+var SORT_LABELS={featured:'Featured',newest:'Newest','price-asc':'Price: Low to High','price-desc':'Price: High to Low'};
 function renderProducts(){
   var f=document.getElementById('featuredGrid'),l=document.getElementById('latestGrid');if(!f||!l)return;f.innerHTML='';l.innerHTML='';
-  products.filter(function(p){return p.featured}).slice(0,12).forEach(function(p){f.appendChild(prodCard(p))});
-  products.filter(function(p){return !p.featured}).slice(0,8).forEach(function(p){l.appendChild(prodCard(p))});
+  var ls=document.getElementById('latestSec');
+  if(sortMode==='featured'){
+    if(ls)ls.style.display='';
+    products.filter(function(p){return p.featured}).slice(0,12).forEach(function(p){f.appendChild(prodCard(p))});
+    products.filter(function(p){return !p.featured}).slice(0,8).forEach(function(p){l.appendChild(prodCard(p))});
+  }else{
+    if(ls)ls.style.display='none';
+    var all=products.slice();
+    if(sortMode==='newest')all.sort(function(a,b){return Number(b.id)-Number(a.id)});
+    if(sortMode==='price-asc')all.sort(function(a,b){return a.price-b.price});
+    if(sortMode==='price-desc')all.sort(function(a,b){return b.price-a.price});
+    all.forEach(function(p){f.appendChild(prodCard(p))});
+  }
+  var gc=document.getElementById('goodsCount');if(gc)gc.textContent=products.length+' Goods Found';
   var ig=document.getElementById('instaGrid');ig.innerHTML='';
   products.slice(0,10).forEach(function(p){var im=document.createElement('img');im.src=p.img;im.alt='RAWSTATE — '+p.name;ig.appendChild(im)});
+  renderFavCount();
 }
 /* HEADER + HERO */
 window.addEventListener('scroll',function(){document.getElementById('siteHeader').classList.toggle('scrolled',window.scrollY>40)},{passive:true});
@@ -619,6 +674,32 @@ var dProd=null,dColor=null,dSize=null,dQty=1;
 function openModal(id){document.getElementById(id).classList.add('open')}
 function closeModal(id){document.getElementById(id).classList.remove('open')}
 document.querySelectorAll('[data-close]').forEach(function(b){b.addEventListener('click',function(){closeModal(b.dataset.close)})});
+/* FAVORITES */
+function favIds(){return load('laras_merahprod_favs',[])}
+function renderFavCount(){var n=favIds().length;document.querySelectorAll('[data-fav-count]').forEach(function(e){e.textContent=n;e.style.display=n?'':'none'})}
+function renderFavGrid(){
+  var g=document.getElementById('favGrid');if(!g)return;g.innerHTML='';
+  var favs=favIds();
+  var items=products.filter(function(p){return favs.indexOf(String(p.id))>=0});
+  items.forEach(function(p){g.appendChild(prodCard(p))});
+  var fe=document.getElementById('favEmpty');if(fe)fe.style.display=items.length?'none':'';
+}
+function openFavs(){renderFavGrid();openModal('favModal')}
+['favBtn','favBtnM','favMenuLink'].forEach(function(id){var el=document.getElementById(id);if(el)el.addEventListener('click',function(e){e.preventDefault();openFavs()})});
+/* SORT */
+var sortBtn=document.getElementById('sortBtn'),sortPanel=document.getElementById('sortPanel');
+if(sortBtn&&sortPanel){
+  sortBtn.addEventListener('click',function(e){e.stopPropagation();sortPanel.classList.toggle('open')});
+  document.addEventListener('click',function(e){if(!sortPanel.contains(e.target))sortPanel.classList.remove('open')});
+  sortPanel.querySelectorAll('input[name="sortOpt"]').forEach(function(r){
+    r.addEventListener('change',function(){
+      sortMode=r.value;
+      document.getElementById('sortLabel').textContent=SORT_LABELS[sortMode];
+      sortPanel.classList.remove('open');
+      renderProducts();
+    });
+  });
+}
 function stockOf(){if(!dProd||!dColor||!dSize)return 0;return dProd.stock[dColor+'|'+dSize]||0}
 function renderDetail(){
   var dIm=document.getElementById('dImg');var target=colorImg(dProd,dColor);
@@ -634,7 +715,7 @@ function renderDetail(){
   document.getElementById('dAdd').disabled=stockOf()===0;
   document.getElementById('dAdd').textContent=stockOf()===0?'Stok Habis':'Masukkan Keranjang';
 }
-function openDetail(id){dProd=prodById(id);if(!dProd)return;dColor=dProd.colors.find(function(c){return dProd.sizes.some(function(z){return (dProd.stock[c+'|'+z]||0)>0})})||dProd.colors[0];dSize=dProd.sizes.find(function(z){return (dProd.stock[dColor+'|'+z]||0)>0})||dProd.sizes[0];dQty=1;renderDetail();openModal('detailModal')}
+function openDetail(id){closeModal('favModal');dProd=prodById(id);if(!dProd)return;dColor=dProd.colors.find(function(c){return dProd.sizes.some(function(z){return (dProd.stock[c+'|'+z]||0)>0})})||dProd.colors[0];dSize=dProd.sizes.find(function(z){return (dProd.stock[dColor+'|'+z]||0)>0})||dProd.sizes[0];dQty=1;renderDetail();openModal('detailModal')}
 document.getElementById('dMinus').addEventListener('click',function(){if(dQty>1){dQty--;renderDetail()}});
 document.getElementById('dPlus').addEventListener('click',function(){if(dQty<stockOf()){dQty++;renderDetail()}});
 document.getElementById('dAdd').addEventListener('click',function(){
