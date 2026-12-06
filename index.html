@@ -121,6 +121,9 @@ footer{background:var(--brown);color:#fff;padding:44px 20px 120px}
 .ci-mid{flex:1 1 140px;min-width:0}
 .ci-mid .n{font-weight:800;text-transform:uppercase;font-size:13px;overflow-wrap:anywhere}
 .ci-mid .v{font-size:12px;color:#666;margin-top:3px}
+.ci-mid .v-edit{display:flex;gap:10px;flex-wrap:wrap;margin-top:5px}
+.ci-mid .v-edit label{display:flex;align-items:center;gap:5px;font-size:12px;color:#555;font-weight:700}
+.ci-mid .v-edit select{padding:4px 6px;border:1px solid #c9c2b8;background:#fff;font-size:12.5px;border-radius:4px;color:#1B130C;max-width:130px}
 .qty-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .qty{display:inline-flex;align-items:center;border:1px solid #ccc}
 .qty button{width:38px;height:38px;min-height:38px;border:0;background:#f4f4f4;font-size:17px;cursor:pointer}
@@ -889,7 +892,39 @@ function renderCart(){
   if(!cart.length){w.innerHTML='<div class="empty">Keranjang masih kosong.<br>Lihat koleksi RAWSTATE dan pilih favoritmu.</div>'}
   cart.forEach(function(it,idx){
     var row=document.createElement('div');row.className='cart-item';
-    row.innerHTML='<img src="'+it.img+'" alt="'+esc(it.name)+'"><div class="ci-mid"><div class="n">'+esc(it.name)+'</div><div class="v">'+esc(it.color)+' • Ukuran '+esc(it.size)+' • '+rp(it.price)+'</div><div class="qty-row"><span class="qty"><button data-a="min" aria-label="Kurangi">−</button><span>'+it.qty+'</span><button data-a="plus" aria-label="Tambah">+</button></span><button class="remove-btn">Hapus</button></div></div><div class="ci-price">'+rp(it.price*it.qty)+'</div>';
+    var p=prodById(it.id);
+    var variantHtml;
+    if(p&&p.colors&&p.sizes){
+      var colOpts=p.colors.map(function(c){return '<option value="'+esc(c)+'"'+(c===it.color?' selected':'')+'>'+esc(c)+'</option>'}).join('');
+      var sizeOpts=p.sizes.map(function(z){var st=p.stock[it.color+'|'+z]||0;return '<option value="'+esc(z)+'"'+(z===it.size?' selected':'')+(st===0?' disabled':'')+'>'+esc(z)+(st===0?' — Habis':'')+'</option>'}).join('');
+      variantHtml='<div class="v-edit"><label>Warna <select class="ci-color" aria-label="Warna">'+colOpts+'</select></label><label>Ukuran <select class="ci-size" aria-label="Ukuran">'+sizeOpts+'</select></label></div><div class="v">'+rp(it.price)+' / pcs</div>';
+    }else{
+      variantHtml='<div class="v">'+esc(it.color)+' • Ukuran '+esc(it.size)+' • '+rp(it.price)+'</div>';
+    }
+    row.innerHTML='<img src="'+it.img+'" alt="'+esc(it.name)+'"><div class="ci-mid"><div class="n">'+esc(it.name)+'</div>'+variantHtml+'<div class="qty-row"><span class="qty"><button data-a="min" aria-label="Kurangi">−</button><span>'+it.qty+'</span><button data-a="plus" aria-label="Tambah">+</button></span><button class="remove-btn">Hapus</button></div></div><div class="ci-price">'+rp(it.price*it.qty)+'</div>';
+    var cs=row.querySelector('.ci-color'),ss=row.querySelector('.ci-size');
+    function applyVariant(){
+      if(!p)return;
+      var nc=cs?cs.value:it.color,ns=ss?ss.value:it.size;
+      if(nc===it.color&&ns===it.size)return;
+      var st=p.stock[nc+'|'+ns]||0;
+      if(st===0){toast('Varian itu stoknya habis');renderCart();renderSummary();return}
+      var nkey=it.id+'|'+nc+'|'+ns;
+      var other=cart.find(function(x){return x!==it&&x.key===nkey});
+      it.color=nc;it.size=ns;it.key=nkey;it.img=colorImg(p,nc);
+      if(it.qty>st)it.qty=st;
+      if(other){other.qty=Math.min(st,other.qty+it.qty);cart.splice(cart.indexOf(it),1)}
+      save(LS.cart,cart);renderCart();renderSummary();
+      toast('Varian diganti: '+nc+', Uk. '+ns);
+    }
+    if(cs)cs.addEventListener('change',function(){
+      var nc=cs.value;
+      var keep=(p.stock[nc+'|'+it.size]||0)>0?it.size:null;
+      var valid=keep||p.sizes.find(function(z){return (p.stock[nc+'|'+z]||0)>0});
+      if(ss&&valid)ss.value=valid;
+      applyVariant();
+    });
+    if(ss)ss.addEventListener('change',applyVariant);
     row.querySelector('[data-a="min"]').addEventListener('click',function(){if(it.qty>1)it.qty--;else cart.splice(idx,1);save(LS.cart,cart);renderCart();renderSummary()});
     row.querySelector('[data-a="plus"]').addEventListener('click',function(){var p=prodById(it.id);var st=p?(p.stock[it.color+'|'+it.size]||0):99;if(it.qty<st)it.qty++;else toast('Stok varian ini tinggal '+st);save(LS.cart,cart);renderCart();renderSummary()});
     row.querySelector('.remove-btn').addEventListener('click',function(){cart.splice(idx,1);save(LS.cart,cart);renderCart();renderSummary()});
