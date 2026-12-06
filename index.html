@@ -158,6 +158,12 @@ footer{background:var(--brown);color:#fff;padding:44px 20px 120px}
 #adminPage .ap-head h2{font-size:14px;letter-spacing:.18em;margin:0}
 #adminPage .ap-body{max-width:820px;margin:0 auto;padding:18px 14px 48px}
 #adminPage .ap-card{background:#fff;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.10)}
+.order-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.order-tabs::-webkit-scrollbar{display:none}
+.order-tab{flex:0 0 auto;padding:9px 14px;border:1.5px solid #0C0A08;background:#fff;color:#0C0A08;font-weight:800;font-size:13px;letter-spacing:.04em;cursor:pointer;border-radius:999px}
+.order-tab.on{background:#0C0A08;color:#fff}
+.order-tab .ot-count{opacity:.7}
+.order-tab .ot-verif{background:#8E1414;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:6px}
 .detail-img{width:100%;aspect-ratio:4/5;object-fit:cover;transition:opacity .25s ease}
 .chip-row{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}
 .chip{border:1.5px solid var(--brown);background:#fff;color:var(--brown);padding:10px 16px;cursor:pointer;font-weight:700;font-size:13px;min-height:44px}
@@ -1514,29 +1520,54 @@ function fmtTanggal(ts){
   var d=new Date(ts);
   return d.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+' • '+d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+' WIB';
 }
+var orderFilter=null; // status tab terpilih di Pesanan Masuk
+var ORDER_TABS=[
+  {key:'baru',label:'Baru'},
+  {key:'diproses',label:'Diproses'},
+  {key:'dikirim',label:'Dikirim'},
+  {key:'selesai',label:'Selesai'},
+  {key:'batal',label:'Batal'}
+];
 function renderAdminOrders(to){
   to.innerHTML='';
   if(!adminOrders.length){to.innerHTML='<p style="font-size:14px;color:#666">Belum ada pesanan masuk.</p>';return}
-  // Orders are grouped by what the admin needs to do with them, most urgent
-  // first: payment proofs waiting for verification, then the fulfilment
-  // pipeline (baru -> diproses -> dikirim -> selesai), cancelled last.
-  var groups=[
-    {key:'verifikasi',label:'PERLU VERIFIKASI PEMBAYARAN',color:'#8E1414',test:function(o){return o.payStatus==='Menunggu Verifikasi'&&o.statusKey!=='batal'}},
-    {key:'baru',label:'PESANAN BARU',color:'#0C0A08',test:function(o){return o.statusKey==='baru'&&o.payStatus!=='Menunggu Verifikasi'}},
-    {key:'diproses',label:'SEDANG DIPROSES',color:'#0C0A08',test:function(o){return o.statusKey==='diproses'}},
-    {key:'dikirim',label:'LAGI DIKIRIM',color:'#0C0A08',test:function(o){return o.statusKey==='dikirim'}},
-    {key:'selesai',label:'SELESAI',color:'#0C0A08',test:function(o){return o.statusKey==='selesai'}},
-    {key:'batal',label:'BATAL / CANCEL',color:'#5A5348',test:function(o){return o.statusKey==='batal'}}
-  ];
-  groups.forEach(function(g){
-    var list=adminOrders.filter(g.test);
-    if(!list.length)return;
-    var hd=document.createElement('div');
-    hd.style.cssText='display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px;padding:10px 12px;background:'+g.color+';color:#fff;font-size:13px;font-weight:800;letter-spacing:.08em';
-    hd.innerHTML='<span>'+g.label+'</span><span>'+list.length+' pesanan</span>';
-    to.appendChild(hd);
-    list.forEach(function(o){to.appendChild(buildOrderCard(o))});
+  // Five swipeable status tabs (Baru/Diproses/Dikirim/Selesai/Batal); a tap
+  // shows only that section. Orders awaiting payment verification stay in
+  // "Baru" but sort first there and add a red badge on the tab.
+  var counts={baru:0,diproses:0,dikirim:0,selesai:0,batal:0};
+  var verifCount=0;
+  adminOrders.forEach(function(o){
+    if(counts[o.statusKey]!==undefined)counts[o.statusKey]++;
+    if(o.payStatus==='Menunggu Verifikasi'&&o.statusKey!=='batal')verifCount++;
   });
+  if(!orderFilter){
+    orderFilter=ORDER_TABS.map(function(t){return t.key}).find(function(k){return counts[k]>0})||'baru';
+  }
+  var bar=document.createElement('div');bar.className='order-tabs';
+  ORDER_TABS.forEach(function(t){
+    var b=document.createElement('button');b.type='button';
+    b.className='order-tab'+(orderFilter===t.key?' on':'');
+    b.innerHTML=esc(t.label)+' <span class="ot-count">'+counts[t.key]+'</span>'+(t.key==='baru'&&verifCount?'<span class="ot-verif">'+verifCount+' verifikasi</span>':'');
+    b.addEventListener('click',function(){orderFilter=t.key;renderAdminOrders(to);});
+    bar.appendChild(b);
+  });
+  to.appendChild(bar);
+  var list=adminOrders.filter(function(o){return o.statusKey===orderFilter});
+  if(orderFilter==='baru'){
+    list.sort(function(a,b){
+      var av=a.payStatus==='Menunggu Verifikasi'?0:1;
+      var bv=b.payStatus==='Menunggu Verifikasi'?0:1;
+      return av-bv;
+    });
+  }
+  if(!list.length){
+    var p=document.createElement('p');
+    p.style.cssText='font-size:14px;color:#666;margin-top:6px';
+    p.textContent='Tidak ada pesanan di bagian ini.';
+    to.appendChild(p);
+    return;
+  }
+  list.forEach(function(o){to.appendChild(buildOrderCard(o))});
 }
 function buildOrderCard(o){
     var d=document.createElement('div');d.className='order-item';
