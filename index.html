@@ -1452,7 +1452,7 @@ document.getElementById('pinGo').addEventListener('click',function(){
   api('admin/state',{adminPin:val}).then(function(j){
     adminPin=val;adminAuthed=true;
     /* Ingat perangkat ini 30 hari: tukar PIN dengan token sesi server. */
-    api('admin/session',{adminPin:val}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){});
+    api('admin/session',{adminPin:val,method:'POST'}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){});
     applyAdminState(j);
     document.getElementById('pinErr').textContent='';unlockAdminView();
     toast('Selamat datang di Panel Admin.');
@@ -1716,7 +1716,7 @@ function renderAdmin(){
       adminEmail=j.adminEmail||em;
       if(body.newPin){adminPin=body.newPin;
         /* Ganti PIN mencabut sesi semua perangkat — perangkat ini daftar ulang pakai PIN baru. */
-        api('admin/session',{adminPin:body.newPin}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){save(LS.adminSession,null);});
+        api('admin/session',{adminPin:body.newPin,method:'POST'}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){save(LS.adminSession,null);});
       }
       toast('Keamanan admin tersimpan.');renderAdmin();
     }).catch(function(e){toast(e.message);});
@@ -1778,7 +1778,7 @@ if(location.hash==='#admin')showAdminPage();
   var btn=document.getElementById('adminLogoutBtn');
   if(!btn)return;
   btn.addEventListener('click',function(){
-    api('admin/logout').catch(function(){}).then(function(){
+    api('admin/logout',{method:'POST'}).catch(function(){}).then(function(){
       save(LS.adminSession,null);
       document.cookie='rs_admin_flag=; Max-Age=0; Path=/';
       adminPin='';adminAuthed=false;
