@@ -1479,6 +1479,49 @@ function buildSrvProducts(){
 }
 function renderAdmin(){
   var tp=document.getElementById('tab-products');tp.innerHTML='';
+  var npCats=[];products.forEach(function(p){if(p.category&&npCats.indexOf(p.category)<0)npCats.push(p.category)});
+  var npBox=document.createElement('div');npBox.className='admin-item';npBox.style.cssText='border:1.5px dashed #8E1414;padding:12px;margin-bottom:14px';
+  npBox.innerHTML='<h3 style="margin:0 0 10px;font-size:14px;letter-spacing:.08em">+ TAMBAH PRODUK BARU</h3>'+
+  '<label>Nama produk</label><input id="npName" placeholder="cth: Kaos Skull Baru">'+
+  '<label>Harga (Rp)</label><input id="npPrice" type="number" min="0" placeholder="cth: 199000">'+
+  '<label>Harga coret (Rp, kosongkan kalau tidak promo)</label><input id="npOrig" type="number" min="0" placeholder="cth: 249000">'+
+  '<label>Kategori (menentukan filter toko)</label><select id="npCatSel">'+npCats.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+'</option>'}).join('')+'<option value="__new">+ Kategori baru...</option></select>'+
+  '<input id="npCatNew" placeholder="Tulis kategori baru, cth: Celana" style="display:none;margin-top:6px">'+
+  '<p style="font-size:11.5px;color:#777;margin:6px 0 0">Department otomatis: Topi = Accessories; Hoodie/Crewneck/Jaket = Outerwear; lainnya = Tops. Tulis kategori persis sama (huruf besar/kecil sama) biar tidak misah.</p>'+
+  '<label>Deskripsi</label><textarea id="npDesc" rows="2" placeholder="Deskripsi singkat produk"></textarea>'+
+  '<label>Foto utama (data URL / path)</label><input id="npImg" placeholder="Pilih file foto di bawah, atau tempel data URL"><input type="file" accept="image/*" id="npImgFile" style="border:0;padding:4px 0">'+
+  '<label>Ukuran (pisahkan koma)</label><input id="npSizes" value="S,M,L,XL">'+
+  '<label>Warna (pisahkan koma)</label><input id="npColors" value="Hitam">'+
+  '<label>Warna contoh (swatch)</label><input id="npHex" type="color" value="#26221f" style="height:38px;padding:2px">'+
+  '<label>Stok per varian (ukuran x warna)</label><input id="npStock" type="number" min="0" value="10">'+
+  '<label>Berat (gram)</label><input id="npWeight" type="number" min="0" value="400">'+
+  '<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="npFeatured" style="width:auto"> Tampilkan di Featured</label>'+
+  '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="npFlash" style="width:auto"> Flash Sale (status Limited di filter)</label>'+
+  '<button class="btn-black" id="npAdd" style="margin-top:10px;width:100%">+ Tambah Produk</button>';
+  tp.appendChild(npBox);
+  var npCatSel=npBox.querySelector('#npCatSel'),npCatNew=npBox.querySelector('#npCatNew');
+  npCatSel.addEventListener('change',function(){npCatNew.style.display=npCatSel.value==='__new'?'block':'none'});
+  npBox.querySelector('#npImgFile').addEventListener('change',function(){var f=this.files&&this.files[0];if(!f)return;var rd=new FileReader();rd.onload=function(){npBox.querySelector('#npImg').value=rd.result};rd.readAsDataURL(f)});
+  npBox.querySelector('#npAdd').addEventListener('click',function(){
+    var q=function(id){return npBox.querySelector(id)};
+    var name=q('#npName').value.trim();if(!name){toast('Nama produk wajib diisi');return}
+    var price=Number(q('#npPrice').value)||0;if(!(price>0)){toast('Harga wajib diisi');return}
+    var cat=npCatSel.value==='__new'?npCatNew.value.trim():npCatSel.value;
+    if(!cat){toast('Kategori wajib diisi');return}
+    var sizes=q('#npSizes').value.split(',').map(function(s){return s.trim()}).filter(Boolean);if(!sizes.length)sizes=['All Size'];
+    var cols=q('#npColors').value.split(',').map(function(s){return s.trim()}).filter(Boolean);if(!cols.length)cols=['Hitam'];
+    var hex=q('#npHex').value||'#26221f';
+    var stk=Math.max(0,Number(q('#npStock').value)||0);
+    var variants=[];sizes.forEach(function(s){cols.forEach(function(c){variants.push({size:s,color:c,stock:stk})})});
+    var newId=srvProducts.reduce(function(m,p){return Math.max(m,Number(p.id)||0)},0)+1;
+    var orig=Number(q('#npOrig').value)||0;
+    var np={id:newId,name:name,price:price,originalPrice:orig>price?orig:null,description:q('#npDesc').value.trim(),category:cat,imageKey:q('#npImg').value.trim(),colorPhotos:{},sizes:sizes,colors:cols.map(function(c){return{name:c,hex:hex}}),variants:variants,weightGrams:Number(q('#npWeight').value)||400,isFlashSale:q('#npFlash').checked,featured:q('#npFeatured').checked};
+    srvProducts.push(np);setSrvProducts(srvProducts);
+    api('admin/save-products',{adminPin:adminPin,body:{products:buildSrvProducts()}}).then(function(j){
+      if(j.products)setSrvProducts(j.products);
+      renderProducts();renderCart();renderAdmin();toast('Produk baru tersimpan: '+name);
+    });
+  });
   products.forEach(function(p){
     var d=document.createElement('details');d.className='admin-item';
     var stockInputs=Object.keys(p.stock).map(function(k){return '<label style="font-size:12px">'+esc(k.replace('|',' / '))+'</label><input type="number" min="0" data-stock="'+esc(k)+'" value="'+p.stock[k]+'">'}).join('');
