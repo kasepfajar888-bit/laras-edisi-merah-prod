@@ -756,12 +756,43 @@ const ADMIN_PIN_LOCK_MS = 15 * 60 * 1000;
 const ADMIN_SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const ADMIN_MAX_SESSIONS = 5;
 
+const ADMIN_COOKIE = "rs_admin";
+const ADMIN_FLAG_COOKIE = "rs_admin_flag";
+
 function givenAdminSession(req) {
-  return (
+  const h =
     (req.headers &&
       (req.headers["x-admin-session"] || req.headers["X-Admin-Session"])) ||
-    ""
-  );
+    "";
+  if (h) return h;
+  // Remember-me cookie (set by /api/admin/session): lets the admin page
+  // survive refreshes without depending on JS storage at all.
+  const cookie = (req.headers && req.headers.cookie) || "";
+  const m = new RegExp("(?:^|;\\s*)" + ADMIN_COOKIE + "=([^;]+)").exec(cookie);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+/* Set (or clear, maxAgeSec=0) the remember-me cookie pair: the HttpOnly
+ * token cookie plus a JS-readable flag so the client knows a session may
+ * exist and is worth validating on boot. */
+function setAdminSessionCookies(res, token, maxAgeSec) {
+  if (!res || typeof res.setHeader !== "function") return;
+  const base = "; Path=/; SameSite=Lax; Secure";
+  res.setHeader("Set-Cookie", [
+    ADMIN_COOKIE +
+      "=" +
+      encodeURIComponent(token) +
+      "; Max-Age=" +
+      maxAgeSec +
+      base +
+      "; HttpOnly",
+    ADMIN_FLAG_COOKIE +
+      "=" +
+      (maxAgeSec > 0 ? "1" : "") +
+      "; Max-Age=" +
+      maxAgeSec +
+      base,
+  ]);
 }
 
 function adminSessionValid(cfg, req) {
@@ -1004,6 +1035,7 @@ async function epAdminSession(req, res) {
       await s.set(store.KEYS.admin, cfg);
       return { token: token, expiresAt: nowMs + ADMIN_SESSION_TTL };
     });
+    setAdminSessionCookies(res, out.token, Math.floor(ADMIN_SESSION_TTL / 1000));
     return send(res, 200, { ok: true, adminSession: out.token, expiresAt: out.expiresAt });
   } catch (e) {
     return adminCatch(res, e);
@@ -1024,6 +1056,7 @@ async function epAdminLogout(req, res) {
       }
       return {};
     });
+    setAdminSessionCookies(res, "", 0);
     return send(res, 200, { ok: true });
   } catch (e) {
     return adminCatch(res, e);
