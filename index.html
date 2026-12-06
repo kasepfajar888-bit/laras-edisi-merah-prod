@@ -1139,7 +1139,13 @@ function changePassword(){
 /* ADMIN — PIN diperiksa server (header x-admin-pin), tidak disimpan di client */
 var taps=0,tapTimer=null;
 document.getElementById('wordmark').addEventListener('click',function(){taps++;clearTimeout(tapTimer);tapTimer=setTimeout(function(){taps=0},1600);if(taps>=5){taps=0;refreshPinModal();openModal('pinModal')}});
-document.getElementById('footLogo').addEventListener('click',function(){refreshPinModal();openModal('pinModal')});
+var flTaps=0,flTapTimer=null;
+document.getElementById('footLogo').addEventListener('click',function(){
+  flTaps++;
+  if(flTapTimer)clearTimeout(flTapTimer);
+  flTapTimer=setTimeout(function(){flTaps=0},2500);
+  if(flTaps>=5){flTaps=0;refreshPinModal();openModal('pinModal')}
+});
 var pinEye=document.getElementById('pinEye');pinEye.innerHTML=EYE;
 pinEye.addEventListener('click',function(){var inp=document.getElementById('pinInput');var show=inp.type==='password';inp.type=show?'text':'password';pinEye.innerHTML=show?EYE_OFF:EYE});
 function refreshPinModal(){

@@ -734,14 +734,45 @@ async function epOrdersRate(req, res, body) {
 
 /* ---------------- admin ---------------- */
 
+/* Brute-force guard for the admin PIN gate: after ADMIN_PIN_MAX_FAILS wrong
+ * PINs in a row, the gate locks for ADMIN_PIN_LOCK_MS (persisted in
+ * adminCfg, so it holds across restarts and instances). A correct PIN
+ * resets the counter. */
+const ADMIN_PIN_MAX_FAILS = 5;
+const ADMIN_PIN_LOCK_MS = 15 * 60 * 1000;
+
 /* Throws { httpError } on config/auth failure; otherwise runs fn in a tx. */
 async function adminTx(req, fn) {
+  const preState = await store.ensureSeeded(db);
+  const cfg = preState.adminCfg || (preState.adminCfg = {});
+  const nowMs = Date.now();
+  if (cfg.pinLockedUntil && cfg.pinLockedUntil > nowMs)
+    throw {
+      httpError: [
+        429,
+        "Terlalu banyak percobaan PIN salah. Pintu admin terkunci, coba lagi dalam " +
+          Math.max(1, Math.ceil((cfg.pinLockedUntil - nowMs) / 60000)) +
+          " menit.",
+      ],
+    };
+  if (!(await adminPinOk(preState, givenPin(req)))) {
+    cfg.pinFail = (cfg.pinFail || 0) + 1;
+    if (cfg.pinFail >= ADMIN_PIN_MAX_FAILS) {
+      cfg.pinLockedUntil = nowMs + ADMIN_PIN_LOCK_MS;
+      cfg.pinFail = 0;
+    }
+    await db.set(store.KEYS.admin, cfg);
+    throw { httpError: [401, "PIN salah. Coba lagi."] };
+  }
+  if (cfg.pinFail || cfg.pinLockedUntil) {
+    cfg.pinFail = 0;
+    cfg.pinLockedUntil = 0;
+    await db.set(store.KEYS.admin, cfg);
+  }
   return db.tx(async (s) => {
     const state = await store.ensureSeeded(s);
     if (!process.env.ADMIN_PIN && !(state.adminCfg && state.adminCfg.pinHash))
       throw { httpError: [500, "PIN admin belum dikonfigurasi di server."] };
-    if (!(await adminPinOk(state, givenPin(req))))
-      throw { httpError: [401, "PIN salah. Coba lagi."] };
     return fn(state, s);
   });
 }
