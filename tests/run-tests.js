@@ -579,10 +579,7 @@ async function t(name, fn) {
 
     const state = await call("GET", "/api/admin/state", undefined, adminHeaders());
     assert.strictEqual(state.code, 200);
-    assert.strictEqual(state.body.buyers.length, 3);
-    assert(state.body.buyers.every((b) => b.passHash === undefined));
-    const b2 = state.body.buyers.find((b) => b.id === buyer2Id);
-    assert.strictEqual(b2.orderCount, 1);
+    assert.strictEqual(state.body.buyers, undefined);
   });
 
   /* ---------- proof + rating ---------- */

@@ -871,15 +871,9 @@ async function epAdminState(req, res) {
   try {
     const out = await adminTx(req, async (state, s) => {
       await sweepAndSave(state, s);
-      const buyers = state.buyers.map((b) => {
-        const pub = store.publicBuyer(b);
-        pub.orderCount = state.orders.filter((o) => o.buyerId === b.id).length;
-        return pub;
-      });
       return {
         products: state.products,
         orders: state.orders,
-        buyers: buyers,
         shipCfg: state.shipCfg,
         payCfg: state.payCfg,
         adminEmail: state.adminCfg ? state.adminCfg.email : "",
@@ -993,24 +987,6 @@ async function epAdminVerifyPayment(req, res, body) {
       return { order: order };
     });
     return send(res, 200, { ok: true, order: out.order });
-  } catch (e) {
-    return adminCatch(res, e);
-  }
-}
-
-async function epAdminResetBuyer(req, res, body) {
-  const password = String(body.password || "");
-  if (password.length < 6) return fail(res, 400, "Password baru minimal 6 karakter.");
-  const newHash = await auth.hashPassword(password);
-  try {
-    await adminTx(req, async (state, s) => {
-      const buyer = state.buyers.find((b) => b.id === Number(body.buyerId));
-      if (!buyer) throw { httpError: [404, "Akun tidak ditemukan."] };
-      buyer.passHash = newHash;
-      await s.set(store.KEYS.buyers, state.buyers);
-      return {};
-    });
-    return send(res, 200, { ok: true });
   } catch (e) {
     return adminCatch(res, e);
   }
@@ -1207,7 +1183,6 @@ const ROUTES = {
   "POST /api/admin/save-settings": epAdminSaveSettings,
   "POST /api/admin/order-status": epAdminOrderStatus,
   "POST /api/admin/verify-payment": epAdminVerifyPayment,
-  "POST /api/admin/reset-buyer": epAdminResetBuyer,
   "POST /api/admin/change-pin": epAdminChangePin,
   "POST /api/admin/session": epAdminSession,
   "POST /api/admin/logout": epAdminLogout,
