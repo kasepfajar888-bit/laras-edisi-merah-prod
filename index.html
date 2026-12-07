@@ -880,7 +880,7 @@ function renderDetail(){
   var sw=document.getElementById('dSizes');sw.innerHTML='';
   dProd.sizes.forEach(function(z){var st=dProd.stock[dColor+'|'+z]||0;var b=document.createElement('button');b.className='chip'+(z===dSize?' sel':'');b.textContent=z;b.disabled=st===0;if(st===0)b.textContent=z+' — Stok Habis';b.addEventListener('click',function(){dSize=z;dQty=1;renderDetail()});sw.appendChild(b)});
   document.getElementById('dQty').textContent=dQty;
-  document.getElementById('dStock').textContent='Stok varian ini: '+stockOf();
+  var dSt=document.getElementById('dStock');dSt.textContent=stockOf()===0?'Stok Habis':'';dSt.style.display=stockOf()===0?'':'none';
   document.getElementById('dAdd').disabled=stockOf()===0;
   document.getElementById('dAdd').textContent=stockOf()===0?'Stok Habis':'Masukkan Keranjang';
 }
@@ -936,7 +936,7 @@ function renderCart(){
     });
     if(ss)ss.addEventListener('change',applyVariant);
     row.querySelector('[data-a="min"]').addEventListener('click',function(){if(it.qty>1)it.qty--;else cart.splice(idx,1);save(LS.cart,cart);renderCart();renderSummary()});
-    row.querySelector('[data-a="plus"]').addEventListener('click',function(){var p=prodById(it.id);var st=p?(p.stock[it.color+'|'+it.size]||0):99;if(it.qty<st)it.qty++;else toast('Stok varian ini tinggal '+st);save(LS.cart,cart);renderCart();renderSummary()});
+    row.querySelector('[data-a="plus"]').addEventListener('click',function(){var p=prodById(it.id);var st=p?(p.stock[it.color+'|'+it.size]||0):99;if(it.qty<st)it.qty++;else toast('Jumlah maksimal untuk varian ini sudah tercapai');save(LS.cart,cart);renderCart();renderSummary()});
     row.querySelector('.remove-btn').addEventListener('click',function(){cart.splice(idx,1);save(LS.cart,cart);renderCart();renderSummary()});
     w.appendChild(row);
   });
