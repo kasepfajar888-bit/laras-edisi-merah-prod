@@ -23,8 +23,8 @@ self.addEventListener("push", function (event) {
   }
   var opts = {
     body: data.body,
-    icon: "/icon.svg",
-    badge: "/icon.svg",
+    icon: "/icon-192.png",
+    badge: "/badge-96.png",
     vibrate: [200, 100, 200],
     tag: data.tag || "order-baru",
     renotify: true,

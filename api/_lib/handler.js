@@ -1293,9 +1293,17 @@ async function handler(req, res) {
     if (path === "/api" || path === "/api/index" || path === "/api/index.js") {
       return send(res, 200, { ok: true, service: "laras-prod" });
     }
-    if (path === "/icon-192.png" || path === "/icon-512.png") {
+    if (
+      path === "/icon-192.png" ||
+      path === "/icon-512.png" ||
+      path === "/badge-96.png"
+    ) {
       const buf = Buffer.from(
-        path === "/icon-192.png" ? icons.ICON_192 : icons.ICON_512,
+        path === "/icon-192.png"
+          ? icons.ICON_192
+          : path === "/icon-512.png"
+            ? icons.ICON_512
+            : icons.BADGE_96,
         "base64"
       );
       res.writeHead(200, {

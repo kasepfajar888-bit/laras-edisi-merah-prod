@@ -16,6 +16,10 @@
       "destination": "/api/index.js?__p=/icon-512.png"
     },
     {
+      "source": "/badge-96.png",
+      "destination": "/api/index.js?__p=/badge-96.png"
+    },
+    {
       "source": "/api/push/vapid-public-key",
       "destination": "/api/index.js?__p=/api/push/vapid-public-key"
     },
