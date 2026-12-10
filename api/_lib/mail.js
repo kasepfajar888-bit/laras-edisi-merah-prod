@@ -27,7 +27,7 @@ async function sendOtpEmail(to, code) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: "RAWSTATE <onboarding@resend.dev>",
+      from: "RAWSTATE <halo@rawstatestore.my.id>",
       to: [to],
       subject: "Kode Verifikasi RAWSTATE",
       text: text,

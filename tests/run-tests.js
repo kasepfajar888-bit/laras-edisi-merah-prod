@@ -62,7 +62,7 @@ function lastOtpCode() {
     "Bearer " + process.env.RESEND_API_KEY
   );
   const payload = JSON.parse(mail.opts.body);
-  assert.strictEqual(payload.from, "RAWSTATE <onboarding@resend.dev>");
+  assert.strictEqual(payload.from, "RAWSTATE <halo@rawstatestore.my.id>");
   assert.strictEqual(payload.subject, "Kode Verifikasi RAWSTATE");
   const m = /\b(\d{6})\b/.exec(payload.text);
   assert(m, "email text must contain a 6-digit code");
