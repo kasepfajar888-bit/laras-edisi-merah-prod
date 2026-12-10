@@ -166,6 +166,7 @@ async function epBootstrap(req, res) {
   return send(res, 200, {
     ok: true,
     products: state.products,
+    journals: state.journals || [],
     ratings: state.ratings,
     shipCfg: state.shipCfg,
     payCfg: state.payCfg,
@@ -873,6 +874,7 @@ async function epAdminState(req, res) {
       await sweepAndSave(state, s);
       return {
         products: state.products,
+        journals: state.journals || [],
         orders: state.orders,
         shipCfg: state.shipCfg,
         payCfg: state.payCfg,
@@ -895,6 +897,97 @@ async function epAdminSaveProducts(req, res, body) {
       return { products: body.products };
     });
     return send(res, 200, { ok: true, products: out.products });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
+
+
+/* ---------------- journals (admin-managed articles) ---------------- */
+
+/* Slugs of the 4 static articles baked into index.html — dynamic journals
+ * must never shadow them. */
+const STATIC_JOURNAL_SLUGS = [
+  "styling-kaos-grafis",
+  "panduan-ukuran-oversized-vs-regular",
+  "merawat-sablon-heavyweight",
+  "kenapa-hitam-nggak-pernah-mati",
+];
+const MAX_JOURNALS = 100;
+const MAX_JOURNAL_BODY_CHARS = 20000;
+
+function journalSlugify(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+}
+
+/* Validate + normalize the full journals array sent by the admin panel.
+ * Throws httpError on invalid input. Text is stored raw; the frontend
+ * escapes HTML at render time. */
+function normalizeJournals(input) {
+  if (!Array.isArray(input))
+    throw { httpError: [400, "Data jurnal tidak valid."] };
+  if (input.length > MAX_JOURNALS)
+    throw { httpError: [400, "Jurnal maksimal " + MAX_JOURNALS + " artikel."] };
+  const used = new Set(STATIC_JOURNAL_SLUGS);
+  const now = Date.now();
+  return input.map((raw, idx) => {
+    const j = raw && typeof raw === "object" ? raw : {};
+    const title = String(j.title || "").trim().slice(0, 160);
+    if (!title)
+      throw { httpError: [400, "Judul jurnal wajib diisi."] };
+    const summary = String(j.summary || "").trim().slice(0, 300);
+    let body = "";
+    if (Array.isArray(j.body)) body = j.body.map((p) => String(p || "").trim()).filter(Boolean).join("\n\n");
+    else body = String(j.body || "").trim();
+    if (body.length > MAX_JOURNAL_BODY_CHARS)
+      throw { httpError: [400, "Isi jurnal terlalu panjang (maks " + MAX_JOURNAL_BODY_CHARS + " karakter)."] };
+    if (!body)
+      throw { httpError: [400, "Isi jurnal wajib diisi."] };
+    const image = String(j.image || "").trim();
+    if (image) {
+      const okData = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image);
+      const okUrl = /^https?:\/\/[^\s"'<>]+$/.test(image);
+      if (!okData && !okUrl)
+        throw { httpError: [400, "Foto jurnal tidak valid."] };
+      if (image.length > MAX_PROOF_CHARS)
+        throw { httpError: [400, "Foto jurnal terlalu besar — pakai foto di bawah ±1,5 MB."] };
+    }
+    let slug = journalSlugify(j.slug) || journalSlugify(title) || "jurnal-" + (idx + 1);
+    if (used.has(slug)) {
+      let n = 2;
+      while (used.has(slug + "-" + n)) n++;
+      slug = slug + "-" + n;
+    }
+    used.add(slug);
+    const created = Number(j.createdAt);
+    return {
+      id: String(j.id || slug),
+      slug: slug,
+      title: title,
+      summary: summary,
+      body: body,
+      image: image,
+      createdAt: Number.isFinite(created) && created > 0 ? created : now,
+      updatedAt: now,
+    };
+  });
+}
+
+async function epAdminSaveJournals(req, res, body) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      const journals = normalizeJournals(body.journals);
+      await s.set(store.KEYS.journals, journals);
+      return { journals: journals };
+    });
+    return send(res, 200, { ok: true, journals: out.journals });
   } catch (e) {
     return adminCatch(res, e);
   }
@@ -1180,6 +1273,7 @@ const ROUTES = {
   "GET /api/admin/state": epAdminState,
   "POST /api/admin/state": epAdminState,
   "POST /api/admin/save-products": epAdminSaveProducts,
+  "POST /api/admin/save-journals": epAdminSaveJournals,
   "POST /api/admin/save-settings": epAdminSaveSettings,
   "POST /api/admin/order-status": epAdminOrderStatus,
   "POST /api/admin/verify-payment": epAdminVerifyPayment,

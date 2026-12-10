@@ -16,10 +16,11 @@ const KEYS = {
   pay: "settings_pay",
   admin: "settings_admin",
   seq: "seq",
+  journals: "journals",
 };
 
 async function loadAll(store) {
-  const [products, orders, buyers, ratings, sessions, otpCodes, ship, pay, admin, seq] =
+  const [products, orders, buyers, ratings, sessions, otpCodes, ship, pay, admin, seq, journals] =
     await Promise.all([
       store.get(KEYS.products),
       store.get(KEYS.orders),
@@ -31,6 +32,7 @@ async function loadAll(store) {
       store.get(KEYS.pay),
       store.get(KEYS.admin),
       store.get(KEYS.seq),
+      store.get(KEYS.journals),
     ]);
   return {
     products: products,
@@ -43,6 +45,7 @@ async function loadAll(store) {
     payCfg: pay,
     adminCfg: admin || null,
     seq: typeof seq === "number" ? seq : 1,
+    journals: Array.isArray(journals) ? journals : [],
     _productsWasNull: products === null,
     _shipWasNull: ship === null,
     _payWasNull: pay === null,

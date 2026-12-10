@@ -612,7 +612,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
     </div>
     <div id="adminUnlocked" class="hidden">
       <div class="admin-tabs">
-        <button data-tab="products" class="on">Produk</button><button data-tab="orders">Pesanan Masuk</button><button data-tab="settings">Ongkir &amp; Pembayaran</button>
+        <button data-tab="products" class="on">Produk</button><button data-tab="orders">Pesanan Masuk</button><button data-tab="journals">Jurnal</button><button data-tab="settings">Ongkir &amp; Pembayaran</button>
       </div>
       <div id="pushBar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:10px 12px;border:1px solid #2a251f;background:#14110d;border-radius:10px">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#e8e0d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
@@ -621,6 +621,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
       </div>
       <div id="tab-products"></div>
       <div id="tab-orders" class="hidden"></div>
+      <div id="tab-journals" class="hidden"></div>
       <div id="tab-settings" class="hidden"></div>
     </div>
   </div>
@@ -662,7 +663,7 @@ var STATUS_ID={baru:'Baru',diproses:'Diproses',dikirim:'Dikirim',selesai:'Selesa
 var PAYSTATUS_ID={belum_bayar:'Belum Bayar',menunggu_verifikasi:'Menunggu Verifikasi',dibayar:'Lunas',bayar_di_tempat:'Bayar di Tempat'};
 
 /* ============ STATE ============ */
-var products=[],srvProducts=[],orders=[],ratings=[],buyers=[],adminOrders=[];
+var products=[],srvProducts=[],orders=[],ratings=[],buyers=[],adminOrders=[],srvJournals=[];
 var shipCfg={originCity:'Bandung, Jawa Barat',freeThreshold:300000,rates:JSON.parse(JSON.stringify(DEFAULT_RATES))};
 var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24,deadlineMinutes:0,deadlineSeconds:0};
 var cart=load(LS.cart,[]);
@@ -1097,6 +1098,7 @@ document.getElementById('placeOrder').addEventListener('click',function(){
   api('orders/create',{body:{name:name,phone:phone,email:email,province:prov,city:city,district:dist,address:addr,postal:postal,paymentMethod:payKey,courier:courierKey,items:items}}).then(function(j){
     btn.disabled=false;
     if(j.products)setSrvProducts(j.products);
+  if(j.journals)srvJournals=j.journals;
     var o=upsertOrder(j.order);rememberRef(o.number,phone);lastOrder=o;
     cart=[];save(LS.cart,cart);renderCart();renderProducts();showView('cartView');closeDrawer();
     openPayPage(o.number);
@@ -1610,7 +1612,7 @@ function reloadAdmin(){
 }
 document.querySelectorAll('.admin-tabs button').forEach(function(b){b.addEventListener('click',function(){
   document.querySelectorAll('.admin-tabs button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
-  ['products','orders','settings'].forEach(function(t){document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab)});
+  ['products','orders','journals','settings'].forEach(function(t){document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab)});
   // Always refetch from the server on a tab switch so a panel left open
   // never shows a stale order list (new orders arrive while it sits open).
   reloadAdmin().catch(function(e){toast(e.message)});
@@ -1717,6 +1719,96 @@ function bindGalEditor(box){
   var fi=box.querySelector('.gal-file');if(fi&&!fi.dataset.bound){fi.dataset.bound='1';fi.addEventListener('change',function(){var files=Array.prototype.slice.call(fi.files||[]);fi.value='';files.forEach(function(f){var rd=new FileReader();rd.onload=function(){var w=box.querySelector('.gal-rows');var tmp=document.createElement('div');tmp.innerHTML=galRowsHtml([rd.result]);w.appendChild(tmp.firstChild);bindGalEditor(box);toast('Foto galeri ditambahkan — jangan lupa Simpan')};rd.readAsDataURL(f)})})}
 }
 function readGal(box){var out=[];if(!box)return out;box.querySelectorAll('[data-gal]').forEach(function(inp){var v=inp.value.trim();if(v)out.push(v)});return out}
+/* ============ ADMIN: KELOLA JURNAL ============
+ * Jurnal dinamis disimpan di server (KV journals) lewat
+ * POST admin/save-journals — array utuh, pola sama dengan save-products.
+ * 4 artikel statis bawaan halaman tidak bisa diedit dari sini. */
+function saveJournals(list,msg){
+  return api('admin/save-journals',{adminPin:adminPin,body:{journals:list}}).then(function(j){
+    srvJournals=j.journals||list;
+    if(window.renderJournalHome)window.renderJournalHome();
+    renderAdmin();toast(msg);
+  }).catch(function(e){toast(e.message);reloadAdmin().catch(function(){});});
+}
+function journalFormHtml(j){
+  j=j||{};
+  return '<label>Judul jurnal</label><input data-jf="title" placeholder="cth: Cara Rawat Hoodie Biar Nggak Pudar" value="'+esc(j.title||'')+'">'
+  +'<label>Ringkasan (tampil di kartu)</label><textarea data-jf="summary" rows="2" placeholder="Satu-dua kalimat pembuka">'+esc(j.summary||'')+'</textarea>'
+  +'<label>Isi jurnal (pisahkan paragraf dengan baris kosong)</label><textarea data-jf="body" rows="8" placeholder="Tulis isi artikelnya di sini...">'+esc(j.body||'')+'</textarea>'
+  +(j.image?'<img src="'+esc(j.image)+'" alt="" style="width:100%;max-height:180px;object-fit:cover;display:block;margin:8px 0">':'')
+  +'<label>Foto jurnal (upload file, maks ±1,5 MB)</label><input type="file" accept="image/*" data-jf="imgfile" style="border:0;padding:4px 0">'
+  +'<label>atau URL foto (kosongkan kalau upload file / tidak ganti foto)</label><input data-jf="imgurl" placeholder="https://...">';
+}
+function readJournalForm(box,existing){
+  var q=function(sel){return box.querySelector(sel)};
+  var title=q('[data-jf="title"]').value.trim();
+  var body=q('[data-jf="body"]').value.trim();
+  if(!title){toast('Judul jurnal wajib diisi');return null}
+  if(!body){toast('Isi jurnal wajib diisi');return null}
+  var url=q('[data-jf="imgurl"]').value.trim();
+  return {
+    id:(existing&&existing.id)||undefined,
+    slug:(existing&&existing.slug)||undefined,
+    title:title,
+    summary:q('[data-jf="summary"]').value.trim(),
+    body:body,
+    image:url||box._journalImg||(existing&&existing.image)||'',
+    createdAt:(existing&&existing.createdAt)||undefined
+  };
+}
+function bindJournalImg(box){
+  var fi=box.querySelector('[data-jf="imgfile"]');
+  if(!fi)return;
+  fi.addEventListener('change',function(){
+    var f=fi.files&&fi.files[0];if(!f)return;
+    if(f.size>1500000){toast('Foto terlalu besar — pakai foto di bawah ±1,5 MB');fi.value='';return}
+    var rd=new FileReader();
+    rd.onload=function(){box._journalImg=rd.result;toast('Foto jurnal siap — klik Simpan')};
+    rd.readAsDataURL(f);
+  });
+}
+function renderAdminJournals(){
+  var tj=document.getElementById('tab-journals');if(!tj)return;
+  tj.innerHTML='';
+  var box=document.createElement('div');box.className='admin-item';
+  box.style.cssText='border:1.5px dashed #8E1414;padding:12px;margin-bottom:14px';
+  box.innerHTML='<h3 style="margin:0 0 10px;font-size:14px;letter-spacing:.08em">+ TAMBAH JURNAL BARU</h3>'
+    +journalFormHtml(null)
+    +'<button class="btn-black" data-jadd style="margin-top:10px;width:100%">+ Tambah Jurnal</button>'
+    +'<p style="font-size:11.5px;color:#777;margin:8px 0 0">Jurnal baru langsung tampil paling depan di Latest Journal beranda dan halaman #journal. Empat artikel bawaan tetap tampil sesudahnya.</p>';
+  tj.appendChild(box);
+  bindJournalImg(box);
+  box.querySelector('[data-jadd]').addEventListener('click',function(){
+    var j=readJournalForm(box,null);if(!j)return;
+    saveJournals([j].concat(srvJournals),'Jurnal baru tersimpan: '+j.title);
+  });
+  if(!srvJournals.length){
+    var p=document.createElement('p');
+    p.style.cssText='font-size:14px;color:#666';
+    p.textContent='Belum ada jurnal tambahan. Empat artikel bawaan tetap tampil di toko.';
+    tj.appendChild(p);
+  }
+  srvJournals.forEach(function(j,idx){
+    var d=document.createElement('details');d.className='admin-item';
+    d.innerHTML='<summary style="cursor:pointer;font-weight:800;min-height:36px;display:flex;align-items:center">'+esc(j.title)+'</summary>'
+      +'<p style="font-size:11.5px;color:#777;margin:4px 0">Alamat: #journal/'+esc(j.slug)+'</p>'
+      +journalFormHtml(j)
+      +'<div style="display:flex;gap:8px;margin-top:10px"><button class="btn-black" data-jsave style="flex:1">Simpan Jurnal</button>'
+      +'<button class="btn-black" data-jdel style="background:#8E1414">Hapus</button></div>';
+    tj.appendChild(d);
+    bindJournalImg(d);
+    d.querySelector('[data-jsave]').addEventListener('click',function(){
+      var upd=readJournalForm(d,j);if(!upd)return;
+      var list=srvJournals.slice();list[idx]=upd;
+      saveJournals(list,'Jurnal tersimpan: '+upd.title);
+    });
+    d.querySelector('[data-jdel]').addEventListener('click',function(){
+      if(!confirm('Hapus jurnal "'+j.title+'"?'))return;
+      var list=srvJournals.slice();list.splice(idx,1);
+      saveJournals(list,'Jurnal dihapus: '+j.title);
+    });
+  });
+}
 function renderAdmin(){
   var tp=document.getElementById('tab-products');tp.innerHTML='';
   var npBox=document.createElement('div');npBox.className='admin-item';npBox.style.cssText='border:1.5px dashed #8E1414;padding:12px;margin-bottom:14px';
@@ -1790,6 +1882,7 @@ function renderAdmin(){
   });
   var to=document.getElementById('tab-orders');
   renderAdminOrders(to);
+  renderAdminJournals();
   var ts=document.getElementById('tab-settings');
   var rateInputs=COURIERS.map(function(c){return '<div class="admin-item"><strong>'+esc(c[1])+'</strong>'+ZONES.map(function(z){return '<label style="font-size:12px">Tarif '+esc(ZONE_LABELS[z])+' / kg (Rp)</label><input type="number" min="0" data-rate="'+c[0]+'|'+z+'" value="'+((shipCfg.rates[c[0]]||{})[z]||0)+'">'}).join('')+'</div>'}).join('');
   var payInputs=['transfer','dana','ovo','gopay','qris'].map(function(k){return '<label style="font-size:12px">'+esc(PAY_LABELS[k])+' (teks tujuan pembayaran)</label><input data-paycfg="'+k+'" value="'+esc(payCfg[k]||'')+'">'}).join('');
@@ -1848,7 +1941,8 @@ function renderAdmin(){
 /* ============ INIT (hydrate dari server) ============ */
 renderCart();renderSummary();
 api('bootstrap',{method:'GET'}).then(function(j){
-  setSrvProducts(j.products||[]);ratings=j.ratings||[];
+  setSrvProducts(j.products||[]);ratings=j.ratings||[];srvJournals=j.journals||[];
+  if(window.renderJournalHome)window.renderJournalHome();
   if(j.shipCfg)shipCfg=j.shipCfg;if(j.payCfg)payCfg=j.payCfg;
   renderProducts();fillCouriers();renderSummary();
   if(token){
@@ -2044,43 +2138,73 @@ if(location.hash==='#admin')showAdminPage();
   var bodyEl=document.getElementById('journalBody');
   var backBtn=document.getElementById('journalBackBtn');
   if(!page||!bodyEl)return;
+  var homeGrid=document.querySelector('#jurnal .journal-grid');
   var homeCards=document.querySelectorAll('#jurnal .jcard');
-  function imgSrc(i){var img=homeCards[i]&&homeCards[i].querySelector('img');return img?img.getAttribute('src'):'';}
-  function imgAlt(i){var img=homeCards[i]&&homeCards[i].querySelector('img');return img?img.getAttribute('alt'):'';}
-  function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
-  function renderList(){
-    var cards=ARTICLES.map(function(a,i){
-      return '<article class="jcard" data-slug="'+a.slug+'" role="link" tabindex="0"><img src="'+imgSrc(i)+'" alt="'+esc(imgAlt(i))+'"><h3>'+esc(a.title)+'</h3><p>'+esc(a.lead)+'</p><div class="rule">Baca Jurnal</div></article>';
-    }).join('');
-    bodyEl.innerHTML='<h2 class="jp-title">Latest Journal</h2><div class="journal-grid">'+cards+'</div>';
-    bindCards(bodyEl);
-    backBtn.textContent='\u2190 Kembali ke Toko';
+  /* Gambar 4 artikel statis diambil dari kartu beranda sebelum grid
+   * digambar ulang dengan jurnal dinamis (base64 tidak diduplikat). */
+  var STATIC_IMG=[],STATIC_ALT=[];
+  homeCards.forEach(function(card){
+    var img=card.querySelector('img');
+    STATIC_IMG.push(img?img.getAttribute('src'):'');
+    STATIC_ALT.push(img?img.getAttribute('alt'):'');
+  });
+  ARTICLES.forEach(function(a,i){a.image=STATIC_IMG[i]||'';a.alt=STATIC_ALT[i]||a.title;});
+  function esc(t){return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+  /* Jurnal dinamis dari admin (bootstrap) tampil paling depan/terbaru,
+   * sesudahnya 4 artikel statis bawaan. */
+  function allArticles(){
+    var dyn=(typeof srvJournals!=='undefined'&&Array.isArray(srvJournals))?srvJournals:[];
+    var mapped=dyn.map(function(j){
+      return {slug:j.slug,title:j.title,lead:j.summary||'',
+        body:String(j.body||'').split(/\n\s*\n/).map(function(p){return p.trim()}).filter(Boolean),
+        image:j.image||'',alt:j.title};
+    });
+    return mapped.concat(ARTICLES);
   }
-  function renderArticle(a){
-    var i=ARTICLES.indexOf(a);
-    var paras=a.body.map(function(t){return '<p>'+esc(t)+'</p>';}).join('');
-    bodyEl.innerHTML='<article class="jp-article"><img src="'+imgSrc(i)+'" alt="'+esc(imgAlt(i))+'"><h1>'+esc(a.title)+'</h1><p class="jp-lead">'+esc(a.lead)+'</p>'+paras+'<div class="rule">RAWSTATE Journal</div><a href="#journal"><button class="btn-outline" type="button">Lihat Jurnal Lainnya</button></a></article>';
-    backBtn.textContent='\u2190 Semua Jurnal';
+  function cardHtml(a){
+    return '<article class="jcard" data-slug="'+esc(a.slug)+'" role="link" tabindex="0">'
+      +(a.image?'<img src="'+esc(a.image)+'" alt="'+esc(a.alt||a.title)+'">':'')
+      +'<h3>'+esc(a.title)+'</h3><p>'+esc(a.lead)+'</p><div class="rule">Baca Jurnal</div></article>';
   }
   function bindCards(root){
+    if(!root)return;
     root.querySelectorAll('.jcard').forEach(function(card){
       function go(){location.hash='#journal/'+card.getAttribute('data-slug');}
       card.addEventListener('click',go);
       card.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
     });
   }
-  homeCards.forEach(function(card,i){
-    if(!ARTICLES[i])return;
-    card.setAttribute('data-slug',ARTICLES[i].slug);
-    card.setAttribute('role','link');card.setAttribute('tabindex','0');
-  });
-  bindCards(document.getElementById('jurnal'));
+  /* Kartu Latest Journal di beranda: maks 4 terbaru dari gabungan. */
+  function renderHome(){
+    if(!homeGrid)return;
+    homeGrid.innerHTML=allArticles().slice(0,4).map(cardHtml).join('');
+    bindCards(homeGrid);
+  }
+  window.renderJournalHome=function(){
+    renderHome();
+    if(page.classList.contains('open'))route();
+  };
+  function renderList(){
+    bodyEl.innerHTML='<h2 class="jp-title">Latest Journal</h2><div class="journal-grid">'
+      +allArticles().map(cardHtml).join('')+'</div>';
+    bindCards(bodyEl);
+    backBtn.textContent='\u2190 Kembali ke Toko';
+  }
+  function renderArticle(a){
+    var paras=a.body.map(function(t){return '<p>'+esc(t)+'</p>';}).join('');
+    bodyEl.innerHTML='<article class="jp-article">'
+      +(a.image?'<img src="'+esc(a.image)+'" alt="'+esc(a.alt||a.title)+'">':'')
+      +'<h1>'+esc(a.title)+'</h1>'
+      +(a.lead?'<p class="jp-lead">'+esc(a.lead)+'</p>':'')
+      +paras+'<div class="rule">RAWSTATE Journal</div><a href="#journal"><button class="btn-outline" type="button">Lihat Jurnal Lainnya</button></a></article>';
+    backBtn.textContent='\u2190 Semua Jurnal';
+  }
   function route(){
     var h=location.hash;
     if(h==='#journal'||h.indexOf('#journal/')===0){
       var slug=h.slice('#journal/'.length);
       var a=null;
-      ARTICLES.forEach(function(x){if(x.slug===slug)a=x;});
+      allArticles().forEach(function(x){if(x.slug===slug)a=x;});
       if(h==='#journal'||!a)renderList();else renderArticle(a);
       page.classList.add('open');
       document.body.style.overflow='hidden';
@@ -2095,6 +2219,7 @@ if(location.hash==='#admin')showAdminPage();
     else{history.pushState(null,'',location.pathname+location.search);route();}
   });
   window.addEventListener('hashchange',route);
+  renderHome();
   route();
 })();
 </script>

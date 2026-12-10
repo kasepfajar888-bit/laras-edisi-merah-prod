@@ -647,6 +647,38 @@ async function t(name, fn) {
     assert.strictEqual(login.code, 200);
   });
 
+
+  /* ---------- admin journals: save, slug, bootstrap, delete ---------- */
+  await t("admin journals: save-journals validates, slugifies, bootstrap exposes", async () => {
+    const bad = await call("POST", "/api/admin/save-journals",
+      { journals: [{ title: "", body: "isi" }] }, adminHeaders());
+    assert.strictEqual(bad.code, 400, "empty title rejected");
+    const badImg = await call("POST", "/api/admin/save-journals",
+      { journals: [{ title: "Tes", body: "isi", image: "javascript:alert(1)" }] }, adminHeaders());
+    assert.strictEqual(badImg.code, 400, "non-image rejected");
+
+    const save = await call("POST", "/api/admin/save-journals", { journals: [
+      { title: "Jurnal Tes Pertama!", summary: "Ringkasan tes", body: "Paragraf satu.\n\nParagraf dua.",
+        image: "data:image/png;base64,iVBORw0KGgo=" },
+      { title: "Styling Kaos Grafis", summary: "", body: "Slug bentrok statis." },
+    ] }, adminHeaders());
+    assert.strictEqual(save.code, 200, JSON.stringify(save.body));
+    assert.strictEqual(save.body.journals.length, 2);
+    assert.strictEqual(save.body.journals[0].slug, "jurnal-tes-pertama");
+    assert.strictEqual(save.body.journals[1].slug, "styling-kaos-grafis-2", "static slug not shadowed");
+    assert(save.body.journals[0].createdAt > 0);
+
+    const bootJ = await call("GET", "/api/bootstrap");
+    assert.strictEqual(bootJ.body.journals.length, 2, "bootstrap exposes journals");
+    const stJ = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(stJ.body.journals.length, 2, "admin state exposes journals");
+
+    const wipe = await call("POST", "/api/admin/save-journals", { journals: [] }, adminHeaders());
+    assert.strictEqual(wipe.code, 200);
+    const boot2 = await call("GET", "/api/bootstrap");
+    assert.strictEqual(boot2.body.journals.length, 0, "journals deleted");
+  });
+
   /* ---------- admin security: change PIN + recovery email ---------- */
   await t("admin change-pin: env PIN works until a custom PIN is set", async () => {
     const st = await call("GET", "/api/admin/state", undefined, adminHeaders());
