@@ -293,6 +293,12 @@ header.scrolled .wordmark img.lg-light{display:none!important}header.scrolled .w
 .prod .pr{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:0;text-align:left}
 .prod .pnow{color:#C8102E;font-weight:800}
 .prod .was{color:#9a917f;text-decoration:line-through;font-weight:600;margin-right:6px;font-size:13px}
+.prod .flash-badge{position:absolute;bottom:0;left:0;background:#8E1414;color:#fff;font-size:12px;font-weight:900;letter-spacing:.06em;padding:5px 8px;z-index:2}
+.flash-bar{background:#8E1414;color:#fff;font-weight:800;letter-spacing:.04em;text-align:center;padding:12px 14px;margin:0 0 18px;font-size:14px;line-height:1.5}
+.flash-bar .flash-count{font-variant-numeric:tabular-nums;background:#0C0A08;padding:2px 8px;margin-left:6px;white-space:nowrap}
+.flash-note{color:#8E1414;font-weight:800;font-size:12px;letter-spacing:.05em;text-transform:uppercase}
+.d-was{color:#9a917f;text-decoration:line-through;font-weight:600;font-size:15px;margin-right:8px}
+.d-pct{background:#8E1414;color:#fff;font-size:12px;font-weight:900;padding:3px 7px;vertical-align:middle;margin-left:8px}
 .prod .addcart{font-weight:700;letter-spacing:.1em;font-size:13px;text-transform:uppercase;text-decoration:underline;text-underline-offset:4px;white-space:nowrap}
 .prod .bdg{min-height:18px;margin-top:2px;text-align:left}
 .shop-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;flex-wrap:wrap}
@@ -408,6 +414,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
 
 <!-- FEATURED PRODUCTS -->
 <section class="red-sec" id="toko">
+  <div id="flashBar" class="flash-bar hidden"></div>
   <h2 class="sec-title big">Featured Products</h2>
   <div class="shop-bar">
     <button type="button" class="filter-btn" id="filterBtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5h18l-7 8v5l-4 2v-7L3 5z"/></svg>Filter</button>
@@ -624,7 +631,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
     </div>
     <div id="adminUnlocked" class="hidden">
       <div class="admin-tabs">
-        <button data-tab="products" class="on">Produk</button><button data-tab="orders">Pesanan Masuk</button><button data-tab="journals">Jurnal</button><button data-tab="settings">Ongkir &amp; Pembayaran</button>
+        <button data-tab="products" class="on">Produk</button><button data-tab="orders">Pesanan Masuk</button><button data-tab="flash">Flash Sale</button><button data-tab="journals">Jurnal</button><button data-tab="settings">Ongkir &amp; Pembayaran</button>
       </div>
       <div id="pushBar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:10px 12px;border:1px solid #2a251f;background:#14110d;border-radius:10px">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#e8e0d0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
@@ -633,6 +640,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
       </div>
       <div id="tab-products"></div>
       <div id="tab-orders" class="hidden"></div>
+      <div id="tab-flash" class="hidden"></div>
       <div id="tab-journals" class="hidden"></div>
       <div id="tab-settings" class="hidden"></div>
     </div>
@@ -683,6 +691,7 @@ var PAYSTATUS_ID={belum_bayar:'Belum Bayar',menunggu_verifikasi:'Menunggu Verifi
 
 /* ============ STATE ============ */
 var products=[],srvProducts=[],orders=[],ratings=[],buyers=[],adminOrders=[],srvJournals=[];
+var flashSale=[],serverOffset=0;
 var shipCfg={originCity:'Bandung, Jawa Barat',freeThreshold:300000,rates:JSON.parse(JSON.stringify(DEFAULT_RATES))};
 var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24,deadlineMinutes:0,deadlineSeconds:0};
 var cart=load(LS.cart,[]);
@@ -711,6 +720,63 @@ function mapProduct(p){
   return {id:p.id,_srv:p,name:p.name,price:p.price,originalPrice:p.originalPrice,description:p.description||'',category:p.category||'',img:imgUrl(p.imageKey),colorPhotos:cp,gallery:(p.gallery||[]).map(function(g){return imgUrl(g)}),sizes:(p.sizes||[]).slice(),colors:(p.colors||[]).map(function(c){return c.name}),weight:p.weightGrams||500,stock:stock,featured:('featured' in p)?!!p.featured:!!p.isFlashSale,isFlashSale:!!p.isFlashSale};
 }
 function setSrvProducts(list){srvProducts=list||[];products=srvProducts.map(mapProduct)}
+/* ============ FLASH SALE (harga efektif) ============
+ * Aturan promo dari server (bootstrap/admin state). Harga dasar produk
+ * tidak berubah; harga tampil = harga efektif selama jadwal aktif dan
+ * kuota promo belum habis. Server menghitung ulang saat checkout —
+ * tampilan ini cerminan rumus server (api/_lib/flashsale.js). */
+function nowSrv(){return Date.now()+serverOffset}
+function setFlash(j){if(j&&Array.isArray(j.flashSale))flashSale=j.flashSale;if(j&&j.serverNow)serverOffset=j.serverNow-Date.now()}
+function flashRemaining(r){return (r.stockLimit===null||r.stockLimit===undefined)?null:Math.max(0,r.stockLimit-(r.sold||0))}
+function effInfo(p){
+  if(!p)return null;var now=nowSrv(),best=null;
+  flashSale.forEach(function(r){
+    if(!r||r.enabled===false||!(r.startsAt<=now&&now<r.endsAt))return;
+    if(r.scope==='product'&&Number(r.productId)!==Number(p.id))return;
+    var rem=flashRemaining(r);if(rem!==null&&rem<=0)return;
+    var price=null;
+    if(r.salePrice!==null&&r.salePrice!==undefined)price=Math.round(Number(r.salePrice));
+    else if(r.percent!==null&&r.percent!==undefined)price=Math.round(p.price*(100-Number(r.percent))/100);
+    if(!(price>=1)||price>=p.price)return;
+    var cand={rule:r,price:price,percent:Math.max(1,Math.round((1-price/p.price)*100)),remaining:rem,endsAt:r.endsAt};
+    if(!best||cand.price<best.price||(cand.price===best.price&&r.scope==='product'&&best.rule.scope!=='product'))best=cand;
+  });
+  return best;
+}
+function effPrice(p){var e=effInfo(p);return e?e.price:p.price}
+function fmtFlashCount(ms){
+  if(ms<0)ms=0;var sec=Math.floor(ms/1000);
+  var d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),x=sec%60;
+  function pad(n){return (n<10?'0':'')+n}
+  return (d>0?d+' hari ':'')+pad(h)+':'+pad(m)+':'+pad(x);
+}
+function renderFlashBar(){
+  var bar=document.getElementById('flashBar');if(!bar)return;
+  var now=nowSrv();
+  var active=flashSale.filter(function(r){return r&&r.enabled!==false&&r.startsAt<=now&&now<r.endsAt&&flashRemaining(r)!==0});
+  if(active.length){
+    var maxPct=0,soonest=null;
+    products.forEach(function(p){var e=effInfo(p);if(e&&e.percent>maxPct)maxPct=e.percent});
+    active.forEach(function(r){if(!soonest||r.endsAt<soonest)soonest=r.endsAt});
+    bar.innerHTML='FLASH SALE — diskon s/d '+maxPct+'%<span class="flash-count" data-flash-count="'+soonest+'">'+fmtFlashCount(soonest-now)+'</span>';
+    bar.classList.remove('hidden');return;
+  }
+  var upcoming=flashSale.filter(function(r){return r&&r.enabled!==false&&r.startsAt>now}).sort(function(a,b){return a.startsAt-b.startsAt})[0];
+  if(upcoming){
+    bar.innerHTML='FLASH SALE berikutnya mulai dalam<span class="flash-count" data-flash-count="'+upcoming.startsAt+'">'+fmtFlashCount(upcoming.startsAt-now)+'</span>';
+    bar.classList.remove('hidden');return;
+  }
+  bar.classList.add('hidden');bar.innerHTML='';
+}
+var flashSig='';
+setInterval(function(){
+  document.querySelectorAll('[data-flash-count]').forEach(function(el){
+    el.textContent=fmtFlashCount(Number(el.getAttribute('data-flash-count'))-nowSrv());
+  });
+  var now=nowSrv();
+  var sig=flashSale.map(function(r){return r.id+':'+(r.enabled!==false&&r.startsAt<=now&&now<r.endsAt&&flashRemaining(r)!==0?'1':'0')}).join(',');
+  if(sig!==flashSig){flashSig=sig;if(products.length){renderProducts();renderCart();renderSummary();}}
+},1000);
 function prodById(id){return products.find(function(p){return String(p.id)===String(id)})}
 function colorImg(p,color){return (p&&color&&p.colorPhotos&&p.colorPhotos[color])||(p?p.img:'')}
 function hasZero(p){return Object.keys(p.stock).some(function(k){return p.stock[k]===0})}
@@ -746,14 +812,16 @@ function prodCard(p){
   var b=document.createElement('button');b.className='prod';b.type='button';
   var dept=p.category==='Topi'?'ACCESSORIES':'TOPS';
   var favs=load('laras_merahprod_favs',[]);var isFav=favs.indexOf(String(p.id))>=0;
-  var was=p.originalPrice&&Number(p.originalPrice)>Number(p.price)?'<span class="was">'+rp(p.originalPrice)+'</span>':'';
+  var eff=effInfo(p);
+  var was=eff?'<span class="was">'+rp(p.price)+'</span>':(p.originalPrice&&Number(p.originalPrice)>Number(p.price)?'<span class="was">'+rp(p.originalPrice)+'</span>':'');
   b.innerHTML='<div class="ph"><img src="'+p.img+'" alt="'+esc(p.name)+'">'
     +(p.featured?'<span class="tag-org">Rawstate Original</span>':'')
+    +(eff?'<span class="flash-badge">-'+eff.percent+'%</span>':'')
     +'<span class="fav'+(isFav?' on':'')+'"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span></div>'
     +'<div class="cat">'+esc(p.category)+' / '+dept+'</div>'
     +'<div class="nm">'+esc(p.name)+'</div>'
-    +'<div class="pr"><span class="pnow">'+was+rp(p.price)+'</span><span class="addcart">+ Cart</span></div>'
-    +'<div class="bdg">'+(hasZero(p)||totalStock(p)===0?'<span class="soldout">Stok Habis</span>':'')+'</div>';
+    +'<div class="pr"><span class="pnow">'+was+rp(eff?eff.price:p.price)+'</span><span class="addcart">+ Cart</span></div>'
+    +'<div class="bdg">'+(eff?'<span class="flash-note">Flash Sale'+(eff.remaining!==null?' • sisa '+eff.remaining:'')+'</span>':'')+(hasZero(p)||totalStock(p)===0?'<span class="soldout">Stok Habis</span>':'')+'</div>';
   b.addEventListener('click',function(){openDetail(p.id)});
   var fv=b.querySelector('.fav');
   fv.addEventListener('click',function(e){
@@ -779,7 +847,7 @@ function prodCard(p){
     var key=p.id+'|'+color+'|'+size;
     var ex=cart.find(function(i){return i.key===key});
     if(ex){if(ex.qty>=stock){toast('Stok varian ini sudah maksimal di keranjang');openDrawer();return}ex.qty+=1}
-    else{cart.push({key:key,id:p.id,name:p.name,img:colorImg(p,color),price:p.price,color:color,size:size,qty:1,weight:p.weight||500})}
+    else{cart.push({key:key,id:p.id,name:p.name,img:colorImg(p,color),price:effPrice(p),color:color,size:size,qty:1,weight:p.weight||500})}
     save(LS.cart,cart);renderCart();
     toast('Masuk keranjang: '+p.name+' ('+color+', Uk. '+size+')');
     openDrawer();
@@ -794,19 +862,20 @@ function statusKeys(p){
   var ks=[];
   var ids=products.map(function(x){return Number(x.id)}).sort(function(a,b){return b-a}).slice(0,4);
   if(ids.indexOf(Number(p.id))>=0)ks.push('new');
-  if(p.originalPrice&&Number(p.originalPrice)>Number(p.price))ks.push('sale');
-  if(p.isFlashSale)ks.push('limited');
+  if(effInfo(p)||(p.originalPrice&&Number(p.originalPrice)>Number(p.price)))ks.push('sale');
+  if(effInfo(p)||p.isFlashSale)ks.push('limited');
   return ks;
 }
 function applyFlt(p){
   if(flt.dept.length&&flt.dept.indexOf(deptOf(p))<0)return false;
   if(flt.cat.length&&flt.cat.indexOf(p.category)<0)return false;
-  if(flt.price>0&&!(p.price<flt.price))return false;
+  if(flt.price>0&&!(effPrice(p)<flt.price))return false;
   if(flt.status.length){var ks=statusKeys(p);if(!flt.status.some(function(s){return ks.indexOf(s)>=0}))return false}
   return true;
 }
 function filtersActive(){return flt.dept.length>0||flt.cat.length>0||flt.price>0||flt.status.length>0}
 function renderProducts(){
+  renderFlashBar();
   var f=document.getElementById('featuredGrid'),l=document.getElementById('latestGrid');if(!f||!l)return;f.innerHTML='';l.innerHTML='';
   var ls=document.getElementById('latestSec');
   var unified=sortMode!=='featured'||filtersActive();
@@ -820,8 +889,8 @@ function renderProducts(){
     if(ls)ls.style.display='none';
     vis=products.filter(applyFlt);
     if(sortMode==='newest')vis.sort(function(a,b){return Number(b.id)-Number(a.id)});
-    if(sortMode==='price-asc')vis.sort(function(a,b){return a.price-b.price});
-    if(sortMode==='price-desc')vis.sort(function(a,b){return b.price-a.price});
+    if(sortMode==='price-asc')vis.sort(function(a,b){return effPrice(a)-effPrice(b)});
+    if(sortMode==='price-desc')vis.sort(function(a,b){return effPrice(b)-effPrice(a)});
     vis.forEach(function(p){f.appendChild(prodCard(p))});
     if(!vis.length)f.innerHTML='<div class="empty">Tidak ada produk yang cocok dengan filter ini.</div>';
   }
@@ -965,7 +1034,12 @@ function renderDetail(){
   dIm.alt=dProd.name+' — warna '+dColor;
   var th=document.getElementById('dThumbs');th.innerHTML='';
   if(photos.length>1){photos.forEach(function(u,i){var tb=document.createElement('button');tb.type='button';tb.className='d-thumb'+(u===dPhoto?' sel':'');tb.setAttribute('aria-label','Foto produk '+(i+1));tb.innerHTML='<img src="'+u+'" alt="">';tb.addEventListener('click',function(){dPhoto=u;renderDetail()});th.appendChild(tb)});}
-  document.getElementById('dName').textContent=dProd.name;document.getElementById('dPrice').textContent=rp(dProd.price);
+  document.getElementById('dName').textContent=dProd.name;
+  var dEff=effInfo(dProd);
+  document.getElementById('dPrice').innerHTML=dEff
+    ?'<span class="d-was">'+rp(dProd.price)+'</span>'+rp(dEff.price)+'<span class="d-pct">-'+dEff.percent+'%</span>'
+      +'<div class="flash-note" style="margin-top:4px">Flash Sale berakhir dalam <span data-flash-count="'+dEff.endsAt+'">'+fmtFlashCount(dEff.endsAt-nowSrv())+'</span>'+(dEff.remaining!==null?' • sisa kuota '+dEff.remaining:'')+'</div>'
+    :rp(dProd.price);
   var cw=document.getElementById('dColors');cw.innerHTML='';
   dProd.colors.forEach(function(c){var b=document.createElement('button');b.className='chip'+(c===dColor?' sel':'');b.textContent=c;b.addEventListener('click',function(){dColor=c;if((dProd.stock[dColor+'|'+dSize]||0)===0){var f=dProd.sizes.find(function(z){return (dProd.stock[dColor+'|'+z]||0)>0});if(f)dSize=f}renderDetail()});cw.appendChild(b)});
   var sw=document.getElementById('dSizes');sw.innerHTML='';
@@ -983,12 +1057,13 @@ document.getElementById('dPlus').addEventListener('click',function(){if(dQty<sto
 document.getElementById('dAdd').addEventListener('click',function(){
   if(stockOf()===0)return;
   var key=dProd.id+'|'+dColor+'|'+dSize;var ex=cart.find(function(i){return i.key===key});
-  if(ex){ex.qty=Math.min(stockOf(),ex.qty+dQty)}else{cart.push({key:key,id:dProd.id,name:dProd.name,img:colorImg(dProd,dColor),price:dProd.price,color:dColor,size:dSize,qty:dQty,weight:dProd.weight||500})}
+  if(ex){ex.qty=Math.min(stockOf(),ex.qty+dQty)}else{cart.push({key:key,id:dProd.id,name:dProd.name,img:colorImg(dProd,dColor),price:effPrice(dProd),color:dColor,size:dSize,qty:dQty,weight:dProd.weight||500})}
   save(LS.cart,cart);renderCart();closeModal('detailModal');toast('Masuk keranjang: '+dProd.name);openDrawer();
 });
 /* CART */
 function cartCount(){return cart.reduce(function(a,i){return a+i.qty},0)}
-function subtotal(){return cart.reduce(function(a,i){return a+i.price*i.qty},0)}
+function syncCartPrices(){var ch=false;cart.forEach(function(it){var p=prodById(it.id);if(p){var ep=effPrice(p);if(it.price!==ep){it.price=ep;ch=true}}});if(ch)save(LS.cart,cart)}
+function subtotal(){syncCartPrices();return cart.reduce(function(a,i){return a+i.price*i.qty},0)}
 function renderCart(){
   document.querySelectorAll('[data-cart-count]').forEach(function(e){e.textContent=cartCount()});
   var w=document.getElementById('cartItems');w.innerHTML='';
@@ -1144,6 +1219,7 @@ document.getElementById('placeOrder').addEventListener('click',function(){
   api('orders/create',{body:{name:name,phone:phone,email:email,province:prov,city:city,district:dist,address:addr,postal:postal,paymentMethod:payKey,courier:courierKey,items:items}}).then(function(j){
     btn.disabled=false;
     if(j.products)setSrvProducts(j.products);
+    setFlash(j);
   if(j.journals)srvJournals=j.journals;
     var o=upsertOrder(j.order);rememberRef(o.number,phone);lastOrder=o;
     cart=[];save(LS.cart,cart);renderCart();renderProducts();showView('cartView');closeDrawer();
@@ -1651,6 +1727,7 @@ document.getElementById('admForgotStartBtn').addEventListener('click',function()
   }).catch(function(e){err.innerHTML='<div class="err">'+esc(e.message)+'</div>';});
 });
 function applyAdminState(j){
+  setFlash(j);
   if(j.products)setSrvProducts(j.products);
   adminOrders=(j.orders||[]).map(mapOrder);
   if(j.shipCfg)shipCfg=j.shipCfg;
@@ -1663,7 +1740,7 @@ function reloadAdmin(){
 }
 document.querySelectorAll('.admin-tabs button').forEach(function(b){b.addEventListener('click',function(){
   document.querySelectorAll('.admin-tabs button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
-  ['products','orders','journals','settings'].forEach(function(t){document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab)});
+  ['products','orders','flash','journals','settings'].forEach(function(t){document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab)});
   // Always refetch from the server on a tab switch so a panel left open
   // never shows a stale order list (new orders arrive while it sits open).
   reloadAdmin().catch(function(e){toast(e.message)});
@@ -1870,7 +1947,119 @@ function renderAdminJournals(){
     });
   });
 }
+/* ============ ADMIN: FLASH SALE / DISKON ============
+ * Admin mengatur aturan promo: semua produk atau satu produk, persen
+ * diskon ATAU harga diskon langsung, jam mulai-selesai, batas stok
+ * promo opsional. Harga efektif dihitung server (checkout) dan
+ * dicerminkan di etalase; di luar jadwal harga balik normal sendiri.
+ * Array aturan utuh disimpan lewat POST admin/save-flash-sale. */
+var flashEditId=null;
+function dtLocalVal(ms){
+  var d=new Date(ms);function pad(n){return (n<10?'0':'')+n}
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+}
+function flashRuleStatus(r){
+  var now=nowSrv();
+  if(r.enabled===false)return 'Nonaktif';
+  if(flashRemaining(r)===0)return 'Kuota habis';
+  if(now<r.startsAt)return 'Terjadwal';
+  if(now<r.endsAt)return 'Berlangsung';
+  return 'Selesai';
+}
+function flashRuleLabel(r){
+  var target=r.scope==='product'?((prodById(r.productId)||{}).name||('Produk #'+r.productId)):'Semua produk';
+  var disc=r.salePrice!==null&&r.salePrice!==undefined?('harga '+rp(r.salePrice)):('diskon '+r.percent+'%');
+  var kuota=r.stockLimit!==null&&r.stockLimit!==undefined?(' • terjual '+(r.sold||0)+'/'+r.stockLimit):(' • terjual '+(r.sold||0));
+  return target+' — '+disc+kuota;
+}
+function saveFlash(list,msg){
+  return api('admin/save-flash-sale',{adminPin:adminPin,body:{flashSale:list}}).then(function(j){
+    setFlash(j);flashEditId=null;
+    renderProducts();renderCart();renderSummary();renderAdmin();toast(msg);
+  }).catch(function(e){toast(e.message);});
+}
+function renderAdminFlash(){
+  var tf=document.getElementById('tab-flash');if(!tf)return;
+  var editing=flashEditId?flashSale.find(function(r){return r.id===flashEditId}):null;
+  var now=nowSrv();
+  var prodOpts=products.map(function(p){return '<option value="'+p.id+'"'+(editing&&editing.scope==='product'&&Number(editing.productId)===Number(p.id)?' selected':'')+'>'+esc(p.name)+' — '+rp(p.price)+'</option>'}).join('');
+  var listHtml=flashSale.length?flashSale.map(function(r){
+    return '<div class="admin-item"><strong>'+esc(flashRuleLabel(r))+'</strong>'
+    +'<div style="font-size:12.5px;color:#555;margin-top:4px">Status: <strong>'+flashRuleStatus(r)+'</strong><br>'
+    +esc(fmtTanggal(r.startsAt))+' s/d '+esc(fmtTanggal(r.endsAt))+'</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+    +'<button class="btn-black" data-fedit="'+esc(r.id)+'" style="padding:8px 14px;font-size:13px">Edit</button>'
+    +'<button class="btn-black" data-ftoggle="'+esc(r.id)+'" style="padding:8px 14px;font-size:13px">'+(r.enabled===false?'Aktifkan':'Nonaktifkan')+'</button>'
+    +'<button class="btn-black" data-fdel="'+esc(r.id)+'" style="padding:8px 14px;font-size:13px;background:#8E1414">Hapus</button>'
+    +'</div></div>';
+  }).join(''):'<p style="font-size:14px;color:#666">Belum ada flash sale. Buat aturan pertama di bawah.</p>';
+  tf.innerHTML='<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em">Flash Sale / Diskon</h3>'
+  +listHtml
+  +'<div class="admin-item" style="border:1.5px dashed #8E1414;padding:12px;margin-top:14px">'
+  +'<h3 style="margin:0 0 10px;font-size:14px;letter-spacing:.08em">'+(editing?'EDIT FLASH SALE':'+ BUAT FLASH SALE')+'</h3>'
+  +'<label>Berlaku untuk</label><select id="fsScope"><option value="all"'+(!editing||editing.scope==='all'?' selected':'')+'>Semua produk</option><option value="product"'+(editing&&editing.scope==='product'?' selected':'')+'>Satu produk saja</option></select>'
+  +'<div id="fsProdWrap"><label>Pilih produk</label><select id="fsProduct">'+prodOpts+'</select></div>'
+  +'<label>Persen diskon (%) — harga coret &amp; harga diskon terhitung otomatis</label><input id="fsPercent" type="number" min="1" max="95" step="any" placeholder="cth: 20" value="'+(editing&&editing.percent!==null&&editing.percent!==undefined?editing.percent:'')+'">'
+  +'<label>ATAU harga diskon langsung (Rp) — kosongkan kalau pakai persen</label><input id="fsSalePrice" type="number" min="1" placeholder="cth: 99000" value="'+(editing&&editing.salePrice!==null&&editing.salePrice!==undefined?editing.salePrice:'')+'">'
+  +'<p id="fsPreview" style="font-size:12.5px;color:#8E1414;font-weight:700;margin:6px 0 0"></p>'
+  +'<label>Mulai (tanggal &amp; jam, waktu perangkat/WIB)</label><input id="fsStart" type="datetime-local" value="'+dtLocalVal(editing?editing.startsAt:now)+'">'
+  +'<label>Selesai (tanggal &amp; jam) — lewat jam ini harga balik normal sendiri</label><input id="fsEnd" type="datetime-local" value="'+dtLocalVal(editing?editing.endsAt:now+2*3600000)+'">'
+  +'<label>Batas stok promo (unit, kosongkan = tanpa batas)</label><input id="fsStock" type="number" min="1" placeholder="cth: 20" value="'+(editing&&editing.stockLimit!==null&&editing.stockLimit!==undefined?editing.stockLimit:'')+'">'
+  +'<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="fsEnabled" style="width:auto"'+(!editing||editing.enabled!==false?' checked':'')+'> Aktifkan aturan ini</label>'
+  +'<button class="btn-black" id="fsSave" style="margin-top:10px;width:100%">'+(editing?'Simpan Perubahan Flash Sale':'+ Buat Flash Sale')+'</button>'
+  +(editing?'<button class="btn-black" id="fsCancel" style="margin-top:8px;width:100%;background:#555">Batal Edit</button>':'')
+  +'<p style="font-size:11.5px;color:#777;margin:8px 0 0">Harga di etalase berubah otomatis pas jam mulai dan balik normal pas selesai. Checkout selalu dihitung server, jadi harga promo tidak bisa dimanipulasi pembeli. Unit di luar batas stok promo kena harga normal.</p>'
+  +'</div>';
+  var q=function(id){return tf.querySelector(id)};
+  function syncScope(){q('#fsProdWrap').style.display=q('#fsScope').value==='product'?'':'none';preview();}
+  function preview(){
+    var pct=Number(q('#fsPercent').value)||0,sp=Number(q('#fsSalePrice').value)||0;
+    var el=q('#fsPreview');if(!el)return;
+    if(sp>0){el.textContent='Harga diskon langsung: '+rp(sp)+(q('#fsScope').value==='all'?' untuk semua produk (harus di bawah harga produk termurah)':'');return;}
+    if(pct>0){
+      if(q('#fsScope').value==='product'){
+        var p=prodById(q('#fsProduct').value);
+        if(p)el.textContent=p.name+': '+rp(p.price)+' → '+rp(Math.round(p.price*(100-pct)/100))+' (-'+pct+'%)';
+      }else el.textContent='Semua produk diskon '+pct+'% dari harga normalnya.';
+      return;
+    }
+    el.textContent='';
+  }
+  q('#fsScope').addEventListener('change',syncScope);
+  ['#fsPercent','#fsSalePrice','#fsProduct'].forEach(function(id){q(id).addEventListener('input',preview);q(id).addEventListener('change',preview);});
+  syncScope();
+  q('#fsSave').addEventListener('click',function(){
+    var scope=q('#fsScope').value;
+    var pct=q('#fsPercent').value.trim(),sp=q('#fsSalePrice').value.trim();
+    if(!pct&&!sp){toast('Isi persen diskon atau harga diskon langsung');return;}
+    var start=new Date(q('#fsStart').value).getTime(),end=new Date(q('#fsEnd').value).getTime();
+    if(!start||!end||end<=start){toast('Jam selesai harus setelah jam mulai');return;}
+    var rule={
+      id:editing?editing.id:('fs-'+Date.now()),
+      scope:scope,
+      productId:scope==='product'?Number(q('#fsProduct').value):null,
+      percent:pct?Number(pct):null,
+      salePrice:sp?Number(sp):null,
+      startsAt:start,endsAt:end,
+      stockLimit:q('#fsStock').value.trim()?Number(q('#fsStock').value):null,
+      enabled:q('#fsEnabled').checked
+    };
+    var list=editing?flashSale.map(function(r){return r.id===editing.id?rule:r}):flashSale.concat([rule]);
+    saveFlash(list,editing?'Flash sale tersimpan':'Flash sale dibuat — etalase menyesuaikan jadwalnya');
+  });
+  var cancel=q('#fsCancel');
+  if(cancel)cancel.addEventListener('click',function(){flashEditId=null;renderAdminFlash();});
+  tf.querySelectorAll('[data-fedit]').forEach(function(b){b.addEventListener('click',function(){flashEditId=b.dataset.fedit;renderAdminFlash();});});
+  tf.querySelectorAll('[data-ftoggle]').forEach(function(b){b.addEventListener('click',function(){
+    var list=flashSale.map(function(r){if(r.id!==b.dataset.ftoggle)return r;var c={};Object.keys(r).forEach(function(k){c[k]=r[k]});c.enabled=r.enabled===false;return c;});
+    saveFlash(list,'Status flash sale diperbarui');
+  });});
+  tf.querySelectorAll('[data-fdel]').forEach(function(b){b.addEventListener('click',function(){
+    saveFlash(flashSale.filter(function(r){return r.id!==b.dataset.fdel}),'Flash sale dihapus');
+  });});
+}
 function renderAdmin(){
+
   var tp=document.getElementById('tab-products');tp.innerHTML='';
   var npBox=document.createElement('div');npBox.className='admin-item';npBox.style.cssText='border:1.5px dashed #8E1414;padding:12px;margin-bottom:14px';
   npBox.innerHTML='<h3 style="margin:0 0 10px;font-size:14px;letter-spacing:.08em">+ TAMBAH PRODUK BARU</h3>'+
@@ -1943,6 +2132,7 @@ function renderAdmin(){
   });
   var to=document.getElementById('tab-orders');
   renderAdminOrders(to);
+  renderAdminFlash();
   renderAdminJournals();
   var ts=document.getElementById('tab-settings');
   var rateInputs=COURIERS.map(function(c){return '<div class="admin-item"><strong>'+esc(c[1])+'</strong>'+ZONES.map(function(z){return '<label style="font-size:12px">Tarif '+esc(ZONE_LABELS[z])+' / kg (Rp)</label><input type="number" min="0" data-rate="'+c[0]+'|'+z+'" value="'+((shipCfg.rates[c[0]]||{})[z]||0)+'">'}).join('')+'</div>'}).join('');
@@ -2002,6 +2192,7 @@ function renderAdmin(){
 /* ============ INIT (hydrate dari server) ============ */
 renderCart();renderSummary();
 api('bootstrap',{method:'GET'}).then(function(j){
+  setFlash(j);
   setSrvProducts(j.products||[]);ratings=j.ratings||[];srvJournals=j.journals||[];
   if(window.renderJournalHome)window.renderJournalHome();
   if(j.shipCfg)shipCfg=j.shipCfg;if(j.payCfg)payCfg=j.payCfg;

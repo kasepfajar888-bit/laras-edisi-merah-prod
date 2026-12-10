@@ -698,6 +698,131 @@ async function t(name, fn) {
   });
 
   /* ---------- admin security: change PIN + recovery email ---------- */
+  /* ---------- flash sale / diskon ---------- */
+  await t("flash sale: persen per-produk, kuota promo split, jadwal, harga langsung, cancel balikin kuota", async () => {
+    const bootF = await call("GET", "/api/bootstrap");
+    assert.strictEqual(bootF.code, 200);
+    assert.deepStrictEqual(bootF.body.flashSale, [], "bootstrap exposes flashSale (empty default)");
+    const prod = bootF.body.products.find((p) =>
+      p.variants.some((v) => v.stock >= 3)
+    );
+    assert(prod, "product with stock>=3 for flash test");
+    const variant = prod.variants.find((v) => v.stock >= 3);
+    const base = prod.price;
+    const half = Math.round(base * 0.5);
+    const now = Date.now();
+    const mkOrder = (qty) =>
+      call("POST", "/api/orders/create", {
+        name: "Tes Flash",
+        phone: "081200009999",
+        email: "",
+        province: "Jawa Barat",
+        city: "Kota Bandung",
+        district: "Coblong",
+        address: "Jl. Flash No. 1",
+        postal: "40135",
+        paymentMethod: "transfer",
+        courier: "jne",
+        items: [{ productId: prod.id, size: variant.size, color: variant.color, qty, price: 1 }],
+      });
+
+    // Wrong PIN cannot save rules.
+    const badPin = await call("POST", "/api/admin/save-flash-sale",
+      { flashSale: [] }, { "x-admin-pin": "bukan-pin" });
+    assert.strictEqual(badPin.code, 401);
+    // Validation: ends<=starts, percent out of range, direct price >= base.
+    for (const rules of [
+      [{ id: "x1", scope: "all", percent: 10, startsAt: now, endsAt: now }],
+      [{ id: "x2", scope: "all", percent: 99, startsAt: now, endsAt: now + 3600000 }],
+      [{ id: "x3", scope: "product", productId: prod.id, salePrice: base, startsAt: now, endsAt: now + 3600000 }],
+      [{ id: "x4", scope: "product", productId: 99999, percent: 10, startsAt: now, endsAt: now + 3600000 }],
+    ]) {
+      const r = await call("POST", "/api/admin/save-flash-sale", { flashSale: rules }, adminHeaders());
+      assert.strictEqual(r.code, 400, JSON.stringify(r.body));
+    }
+
+    // Active 50% rule for one product, promo quota 1 unit.
+    const save1 = await call("POST", "/api/admin/save-flash-sale", {
+      flashSale: [{
+        id: "fs-test-1", scope: "product", productId: prod.id, percent: 50,
+        salePrice: null, startsAt: now - 60000, endsAt: now + 3600000,
+        stockLimit: 1, sold: 999 /* client lie: server must ignore */, enabled: true,
+      }],
+    }, adminHeaders());
+    assert.strictEqual(save1.code, 200, JSON.stringify(save1.body));
+    assert.strictEqual(save1.body.flashSale[0].sold, 0, "sold is server-owned");
+
+    // Base price in catalog untouched; bootstrap carries the rule.
+    const boot2 = await call("GET", "/api/bootstrap");
+    assert.strictEqual(boot2.body.products.find((p) => p.id === prod.id).price, base);
+    assert.strictEqual(boot2.body.flashSale.length, 1);
+
+    // Qty 2 with quota 1: split 1 promo + 1 normal, client price ignored.
+    const o1 = await mkOrder(2);
+    assert.strictEqual(o1.code, 200, JSON.stringify(o1.body));
+    assert.strictEqual(o1.body.order.subtotal, half + base);
+    const promoItem = o1.body.order.items.find((i) => i.flashSale);
+    const normalItem = o1.body.order.items.find((i) => !i.flashSale);
+    assert(promoItem && promoItem.qty === 1 && promoItem.price === half);
+    assert.strictEqual(promoItem.originalPrice, base);
+    assert.strictEqual(promoItem.discountPercent, 50);
+    assert(normalItem && normalItem.qty === 1 && normalItem.price === base);
+    assert.strictEqual(o1.body.flashSale[0].sold, 1);
+
+    // Quota exhausted: next order pays normal price.
+    const o2 = await mkOrder(1);
+    assert.strictEqual(o2.code, 200, JSON.stringify(o2.body));
+    assert.strictEqual(o2.body.order.subtotal, base);
+    assert(!o2.body.order.items.some((i) => i.flashSale));
+
+    // Cancelling the promo order returns the quota.
+    const cancel = await call("POST", "/api/admin/order-status",
+      { orderId: o1.body.order.id, status: "batal" }, adminHeaders());
+    assert.strictEqual(cancel.code, 200, JSON.stringify(cancel.body));
+    const stAfter = await call("GET", "/api/admin/state", undefined, adminHeaders());
+    assert.strictEqual(stAfter.body.flashSale[0].sold, 0, "cancel restores promo quota");
+
+    // Scheduled (future) rule: not yet effective.
+    const saveFuture = await call("POST", "/api/admin/save-flash-sale", {
+      flashSale: [{
+        id: "fs-test-2", scope: "all", productId: null, percent: 50,
+        startsAt: now + 3600000, endsAt: now + 7200000, stockLimit: null, enabled: true,
+      }],
+    }, adminHeaders());
+    assert.strictEqual(saveFuture.code, 200, JSON.stringify(saveFuture.body));
+    const o3 = await mkOrder(1);
+    assert.strictEqual(o3.body.order.subtotal, base, "future flash sale must not discount yet");
+
+    // Expired rule: price back to normal automatically.
+    const saveExpired = await call("POST", "/api/admin/save-flash-sale", {
+      flashSale: [{
+        id: "fs-test-3", scope: "all", productId: null, percent: 50,
+        startsAt: now - 7200000, endsAt: now - 3600000, stockLimit: null, enabled: true,
+      }],
+    }, adminHeaders());
+    assert.strictEqual(saveExpired.code, 200);
+    const o4 = await mkOrder(1);
+    assert.strictEqual(o4.body.order.subtotal, base, "expired flash sale must not discount");
+
+    // Direct sale price for one product.
+    const direct = base - 10000;
+    const saveDirect = await call("POST", "/api/admin/save-flash-sale", {
+      flashSale: [{
+        id: "fs-test-4", scope: "product", productId: prod.id, percent: null,
+        salePrice: direct, startsAt: now - 60000, endsAt: now + 3600000,
+        stockLimit: null, enabled: true,
+      }],
+    }, adminHeaders());
+    assert.strictEqual(saveDirect.code, 200, JSON.stringify(saveDirect.body));
+    const o5 = await mkOrder(1);
+    assert.strictEqual(o5.body.order.subtotal, direct, "direct sale price applied server-side");
+
+    // Cleanup so later tests see a normal catalog.
+    const clear = await call("POST", "/api/admin/save-flash-sale", { flashSale: [] }, adminHeaders());
+    assert.strictEqual(clear.code, 200);
+    assert.deepStrictEqual(clear.body.flashSale, []);
+  });
+
   await t("admin change-pin: env PIN works until a custom PIN is set", async () => {
     const st = await call("GET", "/api/admin/state", undefined, adminHeaders());
     assert.strictEqual(st.code, 200, JSON.stringify(st.body));

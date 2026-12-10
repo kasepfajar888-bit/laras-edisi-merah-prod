@@ -14,6 +14,7 @@ const shipping = require("./shipping");
 const push = require("./push");
 const icons = require("./icons");
 const proofcheck = require("./proofcheck");
+const flashsale = require("./flashsale");
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_TTL = 10 * 60 * 1000; // 10 minutes
@@ -169,6 +170,8 @@ async function epBootstrap(req, res) {
   return send(res, 200, {
     ok: true,
     products: state.products,
+    flashSale: state.flashSale || [],
+    serverNow: Date.now(),
     journals: state.journals || [],
     ratings: state.ratings,
     shipCfg: state.shipCfg,
@@ -477,6 +480,7 @@ function sweepExpiredOrders(state, now) {
       const v = p.variants.find((x) => x.size === it.size && x.color === it.color);
       if (v) v.stock += Math.max(0, Math.floor(Number(it.qty) || 0));
     }
+    if (flashsale.restoreSold(state.flashSale, o)) state._flashDirty = true;
     changed = true;
   }
   return changed;
@@ -487,6 +491,10 @@ async function sweepAndSave(state, s, now) {
   if (!sweepExpiredOrders(state, now)) return false;
   await s.set(store.KEYS.orders, state.orders);
   await s.set(store.KEYS.products, state.products);
+  if (state._flashDirty) {
+    state._flashDirty = false;
+    await s.set(store.KEYS.flashSale, state.flashSale);
+  }
   return true;
 }
 
@@ -524,6 +532,11 @@ async function epOrdersCreate(req, res, body) {
       if (!itemsIn.length) throw { httpError: [400, "Keranjang masih kosong."] };
 
       // Recompute everything from the server catalog — client prices ignored.
+      // Flash sale: harga efektif server-side; unit di luar kuota promo
+      // (stockLimit) kena harga normal — item dipecah dua baris bila perlu.
+      const nowMs = Date.now();
+      const promoLeft = {}; // ruleId -> sisa kuota selama checkout ini
+      let flashDirty = false;
       const priced = [];
       for (const it of itemsIn) {
         const p = state.products.find((x) => x.id === Number(it.productId));
@@ -539,21 +552,45 @@ async function epOrdersCreate(req, res, body) {
               "Stok " + p.name + " (" + it.color + " / " + it.size + ") tinggal " + v.stock + " — kurangi jumlahnya di keranjang ya.",
             ],
           };
-        priced.push({
-          product: p,
-          variant: v,
-          item: {
+        const eff = flashsale.effectiveFor(p, state.flashSale, nowMs);
+        let promoQty = 0;
+        if (eff) {
+          if (!(eff.rule.id in promoLeft)) promoLeft[eff.rule.id] = eff.remaining;
+          const left = promoLeft[eff.rule.id];
+          promoQty = left === null ? qty : Math.min(qty, left);
+          if (left !== null) promoLeft[eff.rule.id] = left - promoQty;
+        }
+        const segments = [];
+        if (promoQty > 0)
+          segments.push({ qty: promoQty, price: eff.price, eff: eff });
+        if (qty - promoQty > 0)
+          segments.push({ qty: qty - promoQty, price: p.price, eff: null });
+        for (const seg of segments) {
+          const item = {
             productId: p.id,
             name: p.name,
             size: it.size,
             color: it.color,
-            qty: qty,
-            price: p.price,
-          },
-          weightGrams: p.weightGrams || 500,
-          price: p.price,
-          qty: qty,
-        });
+            qty: seg.qty,
+            price: seg.price,
+          };
+          if (seg.eff) {
+            item.flashSale = true;
+            item.flashRuleId = seg.eff.rule.id;
+            item.originalPrice = p.price;
+            item.discountPercent = seg.eff.percent;
+            seg.eff.rule.sold = (seg.eff.rule.sold || 0) + seg.qty;
+            flashDirty = true;
+          }
+          priced.push({
+            product: p,
+            variant: v,
+            item: item,
+            weightGrams: p.weightGrams || 500,
+            price: seg.price,
+            qty: seg.qty,
+          });
+        }
       }
       const quote = shipping.quoteShipping(
         province,
@@ -598,10 +635,11 @@ async function epOrdersCreate(req, res, body) {
         createdAt: Date.now(),
       };
       state.orders.unshift(order);
+      if (flashDirty) await s.set(store.KEYS.flashSale, state.flashSale);
       await s.set(store.KEYS.products, state.products);
       await s.set(store.KEYS.orders, state.orders);
       await s.set(store.KEYS.seq, state.seq);
-      out = { order: order, products: state.products };
+      out = { order: order, products: state.products, flashSale: state.flashSale };
     });
   } catch (e) {
     if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
@@ -613,7 +651,7 @@ async function epOrdersCreate(req, res, body) {
   // hears "pesanan tercatat" right away; first-time buyers get it when
   // they tap "Aktifkan notif pesanan" after checkout (buyer-subscribe).
   await push.notifyBuyerRecorded(out.order);
-  return send(res, 200, { ok: true, order: out.order, products: out.products });
+  return send(res, 200, { ok: true, order: out.order, products: out.products, flashSale: out.flashSale, serverNow: Date.now() });
 }
 
 async function epOrdersMine(req, res) {
@@ -889,6 +927,8 @@ async function epAdminState(req, res) {
       await sweepAndSave(state, s);
       return {
         products: state.products,
+        flashSale: state.flashSale || [],
+        serverNow: Date.now(),
         journals: state.journals || [],
         orders: state.orders,
         shipCfg: state.shipCfg,
@@ -917,6 +957,26 @@ async function epAdminSaveProducts(req, res, body) {
   }
 }
 
+
+/* Flash sale: admin menyimpan array aturan utuh (pola save-journals).
+ * `sold` dipertahankan server per id; settings/payCfg tidak disentuh. */
+async function epAdminSaveFlashSale(req, res, body) {
+  try {
+    const out = await adminTx(req, async (state, s) => {
+      const rules = flashsale.normalizeRules(
+        body.flashSale,
+        state.flashSale,
+        state.products
+      );
+      state.flashSale = rules;
+      await s.set(store.KEYS.flashSale, rules);
+      return { flashSale: rules };
+    });
+    return send(res, 200, { ok: true, flashSale: out.flashSale, serverNow: Date.now() });
+  } catch (e) {
+    return adminCatch(res, e);
+  }
+}
 
 /* ---------------- journals (admin-managed articles) ---------------- */
 
@@ -1071,6 +1131,8 @@ async function epAdminOrderStatus(req, res, body) {
           if (v) v.stock += Math.max(0, Math.floor(Number(it.qty) || 0));
         }
         await s.set(store.KEYS.products, state.products);
+        if (flashsale.restoreSold(state.flashSale, order))
+          await s.set(store.KEYS.flashSale, state.flashSale);
       }
       await s.set(store.KEYS.orders, state.orders);
       return { order: order };
@@ -1357,6 +1419,7 @@ const ROUTES = {
   "GET /api/admin/state": epAdminState,
   "POST /api/admin/state": epAdminState,
   "POST /api/admin/save-products": epAdminSaveProducts,
+  "POST /api/admin/save-flash-sale": epAdminSaveFlashSale,
   "POST /api/admin/save-journals": epAdminSaveJournals,
   "POST /api/admin/save-settings": epAdminSaveSettings,
   "POST /api/admin/order-status": epAdminOrderStatus,

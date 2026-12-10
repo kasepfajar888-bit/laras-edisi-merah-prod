@@ -90,7 +90,7 @@ const server = http.createServer((req, res) => {
         postal: "40135",
         paymentMethod: "dana",
         courier: "jnt",
-        items: [{ productId: 1, size: "M", color: "Rust", qty: 1 }],
+        items: [{ productId: 1, size: "M", color: "Hitam", qty: 1 }],
       },
       { authorization: "Bearer " + verify.body.token }
     );

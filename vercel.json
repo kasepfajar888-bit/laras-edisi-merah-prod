@@ -104,6 +104,14 @@
       "destination": "/api/index.js?__p=/api/admin/save-products"
     },
     {
+      "source": "/api/admin/save-flash-sale",
+      "destination": "/api/index.js?__p=/api/admin/save-flash-sale"
+    },
+    {
+      "source": "/api/admin/save-journals",
+      "destination": "/api/index.js?__p=/api/admin/save-journals"
+    },
+    {
       "source": "/api/admin/save-settings",
       "destination": "/api/index.js?__p=/api/admin/save-settings"
     },
