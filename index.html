@@ -1149,8 +1149,8 @@ function payDetailHTML(o){
   var dest=payCfg[o.payKey]||'';
   return '<div class="pay-detail"><strong>'+esc(o.pay)+'</strong><br>Tujuan pembayaran:<br><span class="acc">'+esc(dest)+'</span><br>Jumlah yang harus dibayar persis: <strong>'+rp(o.total)+'</strong></div>';
 }
-var payOrderId=null,pendingProof=null;
-function openPayPage(id){if(!orderById(id))return;payOrderId=id;pendingProof=null;renderPayPage();openModal('payModal')}
+var payOrderId=null,pendingProof=null,pendingProofMeta=null;
+function openPayPage(id){if(!orderById(id))return;payOrderId=id;pendingProof=null;pendingProofMeta=null;renderPayPage();openModal('payModal')}
 function renderPayPage(){
   var o=orderById(payOrderId);if(!o)return;
   document.getElementById('payTitle').textContent='Pembayaran '+o.number;
@@ -1190,10 +1190,14 @@ function renderPayPage(){
       rd.onload=function(){
         var img=new Image();
         img.onload=function(){
-          var max=900,s=Math.min(1,max/Math.max(img.width,img.height));
-          var cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.width*s));cv.height=Math.max(1,Math.round(img.height*s));
-          cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-          pendingProof=cv.toDataURL('image/jpeg',0.82);
+          /* aHash 8x8 buat deteksi bukti yang sama/mirip dipakai ulang. */
+          var ah='';try{var ac=document.createElement('canvas');ac.width=8;ac.height=8;var ax=ac.getContext('2d');ax.drawImage(img,0,0,8,8);var px=ax.getImageData(0,0,8,8).data,gs=[],sum=0;for(var i=0;i<64;i++){var g=0.299*px[i*4]+0.587*px[i*4+1]+0.114*px[i*4+2];gs.push(g);sum+=g}var avg=sum/64,bits='';for(var j=0;j<64;j++)bits+=gs[j]>=avg?'1':'0';for(var k=0;k<64;k+=4)ah+=parseInt(bits.slice(k,k+4),2).toString(16);}catch(e){}
+          pendingProofMeta={aHash:ah,name:file.name||'',size:file.size||0,type:file.type||'',width:img.width,height:img.height};
+          /* File asli dikirim apa adanya bila <=1,5MB supaya metadata
+             (EXIF/software) tetap terbaca pemeriksa keaslian di server.
+             Lebih besar dari itu baru dikompres via canvas. */
+          if(rd.result.length<=2100000){pendingProof=rd.result;}
+          else{var max=900,sc=Math.min(1,max/Math.max(img.width,img.height));var cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.width*sc));cv.height=Math.max(1,Math.round(img.height*sc));cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);pendingProof=cv.toDataURL('image/jpeg',0.82);}
           var pv=document.getElementById('proofPreview');pv.src=pendingProof;pv.classList.remove('hidden');
           document.getElementById('proofSend').disabled=false;
         };
@@ -1205,8 +1209,8 @@ function renderPayPage(){
     document.getElementById('proofSend').addEventListener('click',function(){
       if(!pendingProof){toast('Pilih foto bukti bayar dulu');return}
       var btn=this;btn.disabled=true;
-      api('orders/proof',{body:{orderId:o._id,phone:o.phone,proof:pendingProof}}).then(function(j){
-        pendingProof=null;upsertOrder(j.order);renderPayPage();toast('Bukti bayar terkirim — menunggu verifikasi admin');
+      api('orders/proof',{body:{orderId:o._id,phone:o.phone,proof:pendingProof,proofMeta:pendingProofMeta}}).then(function(j){
+        pendingProof=null;pendingProofMeta=null;upsertOrder(j.order);renderPayPage();toast('Bukti bayar terkirim — menunggu verifikasi admin');
       }).catch(function(e){btn.disabled=false;toast(e.message);});
     });
   }

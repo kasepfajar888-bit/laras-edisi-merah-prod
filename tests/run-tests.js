@@ -286,7 +286,7 @@ async function t(name, fn) {
       district: "Coblong",
       address: "Jl. Tamu No. 2",
       postal: "40135",
-      paymentMethod: "cod",
+      paymentMethod: "transfer",
       courier: "jnt",
       items: [{ productId: 1, size: "S", color: "Hitam", qty: 2 }],
     });
@@ -295,7 +295,7 @@ async function t(name, fn) {
     assert.strictEqual(res.body.order.freeShipping, true);
     assert.strictEqual(res.body.order.shippingCost, 0);
     assert.strictEqual(res.body.order.total, 378000);
-    assert.strictEqual(res.body.order.paymentStatus, "bayar_di_tempat");
+    assert.strictEqual(res.body.order.paymentStatus, "belum_bayar");
     assert.strictEqual(res.body.order.buyerId, null, "guest order");
     var guestOrder = res.body.order;
     // guest order gets claimed by phone when the matching account asks
@@ -384,8 +384,18 @@ async function t(name, fn) {
     assert.strictEqual(res.body.order.id, order1.id);
   });
 
+  await t("orders/create rejects COD (dihapus, pembayaran manual saja)", async () => {
+    const res = await call("POST", "/api/orders/create", {
+      name: "Uji COD", phone: "081200009999", email: "", province: "Jawa Barat",
+      city: "Kota Bandung", district: "Coblong", address: "Jl. COD No. 1", postal: "40135",
+      paymentMethod: "cod", courier: "jne",
+      items: [{ productId: 1, size: "M", color: "Hitam", qty: 1 }],
+    });
+    assert.strictEqual(res.code, 400, JSON.stringify(res.body));
+  });
+
   /* ---------- payment deadline: auto-cancel sweep ---------- */
-  await t("payment deadline: unpaid non-COD auto-cancels + stock restored once; COD/verifikasi/lunas/young exempt; deadline configurable", async () => {
+  await t("payment deadline: unpaid auto-cancels + stock restored once; legacy-COD/verifikasi/lunas/young exempt; deadline configurable", async () => {
     const bootDl = await call("GET", "/api/bootstrap");
     assert.strictEqual(bootDl.body.payCfg.deadlineHours, 24, "seed default deadline = 24 jam");
 
@@ -438,7 +448,10 @@ async function t(name, fn) {
     const baseE = await stockOf(2, "M", "Hitam");
 
     const oA = await mkOrder("transfer", 2, "S", "Hitam", "081200007001"); // akan kedaluwarsa
-    const oB = await mkOrder("cod", 3, "S", "Abu Washed", "081200007002"); // COD: bebas
+    const oB = await mkOrder("transfer", 3, "S", "Abu Washed", "081200007002");
+    // Simulasikan order COD lama (sebelum COD dihapus): tetap bebas sweep.
+    { const os = await db.get("orders"); const ob = os.find((x) => x.id === oB.id);
+      ob.paymentMethod = "cod"; ob.paymentStatus = "bayar_di_tempat"; await db.set("orders", os); }
     const oC = await mkOrder("dana", 4, "S", "Charcoal", "081200007003"); // -> menunggu_verifikasi
     const oD = await mkOrder("transfer", 5, "S", "Hitam", "081200007004"); // -> dibayar (lunas)
     const oE = await mkOrder("transfer", 2, "M", "Hitam", "081200007005"); // tetap muda dulu
@@ -452,12 +465,17 @@ async function t(name, fn) {
     });
     assert.strictEqual(pc.code, 200, JSON.stringify(pc.body));
     assert.strictEqual(pc.body.order.paymentStatus, "menunggu_verifikasi");
+    assert(pc.body.order.proofCheck, "proofCheck harus terisi");
+    assert(["rendah","sedang","tinggi"].indexOf(pc.body.order.proofCheck.level) >= 0);
+    assert(pc.body.order.proofCheck.hash, "hash bukti harus ada");
     const pd = await call("POST", "/api/orders/proof", {
       orderId: oD.id,
       phone: "081200007004",
       proof: proofImg,
     });
     assert.strictEqual(pd.code, 200, JSON.stringify(pd.body));
+    assert.strictEqual(pd.body.order.proofCheck.level, "tinggi", "bukti sama persis antar-pesanan = risiko tinggi");
+    assert(pd.body.order.proofCheck.duplicateOf, "duplicateOf harus menunjuk pesanan asal");
     const vd = await call(
       "POST",
       "/api/admin/verify-payment",
@@ -785,7 +803,7 @@ async function t(name, fn) {
       district: "Coblong",
       address: "Jl. Tamu Push No. 3",
       postal: "40135",
-      paymentMethod: "cod",
+      paymentMethod: "transfer",
       courier: "jnt",
       items: [{ productId: 2, size: "S", color: "Hitam", qty: 1 }],
     });
