@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="43.0 102.0 467.0 497.0"><rect x="43" y="102" width="467" height="497" fill="#0C0A08"/>
-  <polygon points="102,520 95,225 89,225 82,520" fill="#FFFFFF"/>
-  <polygon points="96,224 73,132 88,226" fill="#FFFFFF"/>
-  <polygon points="91,233 208,240 208,236 93,217" fill="#FFFFFF"/>
-  <polygon points="201,238 212,362 216,362 215,238" fill="#FFFFFF"/>
-  <polygon points="213,355 94,376 94,380 215,369" fill="#FFFFFF"/>
-  <polygon points="142,382 237,520 239,520 154,374" fill="#FFFFFF"/>
-  <polygon points="234,522 263,569 242,518" fill="#FFFFFF"/>
-  <polygon points="319,249 442,230 442,226 317,235" fill="#FFFFFF"/>
-  <polygon points="311,243 326,378 330,378 325,241" fill="#FFFFFF"/>
-  <polygon points="329,385 446,364 446,360 327,371" fill="#FFFFFF"/>
-  <polygon points="439,361 434,498 438,498 453,363" fill="#FFFFFF"/>
-  <polygon points="435,491 308,514 308,518 437,505" fill="#FFFFFF"/>
-  <polygon points="445,231 480,184 439,225" fill="#FFFFFF"/>
-  <polygon points="304,514 279,563 312,518" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="43 102 382 497"><rect x="43" y="102" width="382" height="497" fill="#0C0A08"/>
+<polygon points="102,520 95,225 89,225 82,520" fill="#FFFFFF"/>
+<polygon points="96,224 73,132 88,226" fill="#FFFFFF"/>
+<polygon points="91,233 208,240 208,236 93,217" fill="#FFFFFF"/>
+<polygon points="201,238 212,362 216,362 215,238" fill="#FFFFFF"/>
+<polygon points="213,355 94,376 94,380 215,369" fill="#FFFFFF"/>
+<polygon points="142,382 237,520 239,520 154,374" fill="#FFFFFF"/>
+<polygon points="234,522 263,569 242,518" fill="#FFFFFF"/>
+<polygon points="234,249 357,230 357,226 232,235" fill="#FFFFFF"/>
+<polygon points="226,243 241,378 245,378 240,241" fill="#FFFFFF"/>
+<polygon points="244,385 361,364 361,360 242,371" fill="#FFFFFF"/>
+<polygon points="354,361 349,498 353,498 368,363" fill="#FFFFFF"/>
+<polygon points="350,491 223,514 223,518 352,505" fill="#FFFFFF"/>
+<polygon points="360,231 395,184 354,225" fill="#FFFFFF"/>
+<polygon points="219,514 194,563 227,518" fill="#FFFFFF"/>
 </svg>
