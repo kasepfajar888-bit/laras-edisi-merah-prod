@@ -13,6 +13,7 @@ const mail = require("./mail");
 const shipping = require("./shipping");
 const push = require("./push");
 const icons = require("./icons");
+const proofcheck = require("./proofcheck");
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_TTL = 10 * 60 * 1000; // 10 minutes
@@ -20,7 +21,9 @@ const OTP_MAX_ATTEMPTS = 5;
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_PROOF_CHARS = 2100000; // ~1.5 MB image as data URL
-const PAY_METHODS = ["transfer", "dana", "ovo", "gopay", "qris", "cod", "ewallet"];
+/* COD dihapus (pembayaran manual saja). Order lama ber-metode cod tetap
+ * terbaca apa adanya; metode cod baru ditolak di orders/create. */
+const PAY_METHODS = ["transfer", "dana", "ovo", "gopay", "qris", "ewallet"];
 const ORDER_STATUSES = ["baru", "diproses", "dikirim", "selesai", "batal"];
 
 /* ---------------- HTTP plumbing ---------------- */
@@ -587,7 +590,7 @@ async function epOrdersCreate(req, res, body) {
         freeShipping: quote.freeShipping,
         total: quote.subtotal + opt.cost,
         paymentMethod: method,
-        paymentStatus: method === "cod" ? "bayar_di_tempat" : "belum_bayar",
+        paymentStatus: "belum_bayar",
         status: "baru",
         resi: "",
         proof: null,
@@ -606,6 +609,10 @@ async function epOrdersCreate(req, res, body) {
   }
   // Admin device notification (Web Push) — never blocks or breaks checkout.
   await push.notifyNewOrder(out.order);
+  // Repeat buyer whose device is already subscribed (same email/account)
+  // hears "pesanan tercatat" right away; first-time buyers get it when
+  // they tap "Aktifkan notif pesanan" after checkout (buyer-subscribe).
+  await push.notifyBuyerRecorded(out.order);
   return send(res, 200, { ok: true, order: out.order, products: out.products });
 }
 
@@ -689,6 +696,14 @@ async function epOrdersProof(req, res, body) {
       if (!orderAccess(state, req, body, order))
         throw { httpError: [403, "Pesanan ini bukan milikmu."] };
       order.proof = proof;
+      // Label risiko keaslian bukti (heuristik, tidak memblokir upload).
+      try {
+        order.proofCheck = proofcheck.analyzeProof(
+          proof,
+          state.orders.filter((x) => x.id !== order.id),
+          body.proofMeta || null
+        );
+      } catch (_) { order.proofCheck = null; }
       order.paymentStatus = "menunggu_verifikasi";
       await s.set(store.KEYS.orders, state.orders);
       out = { order: order };
@@ -1025,6 +1040,7 @@ async function epAdminSaveSettings(req, res, body) {
 async function epAdminOrderStatus(req, res, body) {
   const status = String(body.status || "");
   if (ORDER_STATUSES.indexOf(status) < 0) return fail(res, 400, "Status tidak dikenal.");
+  let prevStatus = null;
   try {
     const out = await adminTx(req, async (state, s) => {
       const order = state.orders.find((o) => o.id === Number(body.orderId));
@@ -1036,7 +1052,7 @@ async function epAdminOrderStatus(req, res, body) {
           httpError: [400, "Isi nomor resi dulu sebelum ubah status ke Dikirim ya."],
         };
       if (resiIn) order.resi = resiIn;
-      const prevStatus = order.status;
+      prevStatus = order.status;
       order.status = status;
       // Manual cancel BEFORE shipping returns the reserved variant stock,
       // exactly like the payment-deadline auto-cancel sweep. Guarded by the
@@ -1059,6 +1075,9 @@ async function epAdminOrderStatus(req, res, body) {
       await s.set(store.KEYS.orders, state.orders);
       return { order: order };
     });
+    // Buyer push on first transition to Dikirim — never breaks admin flow.
+    if (status === "dikirim" && prevStatus !== "dikirim")
+      await push.notifyBuyerShipped(out.order);
     return send(res, 200, { ok: true, order: out.order });
   } catch (e) {
     return adminCatch(res, e);
@@ -1066,19 +1085,25 @@ async function epAdminOrderStatus(req, res, body) {
 }
 
 async function epAdminVerifyPayment(req, res, body) {
+  let prevPayStatus = null;
   try {
     const out = await adminTx(req, async (state, s) => {
       const order = state.orders.find((o) => o.id === Number(body.orderId));
       if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      prevPayStatus = order.paymentStatus;
       if (body.ok) {
         order.paymentStatus = "dibayar";
       } else {
         order.paymentStatus = "belum_bayar";
         order.proof = null;
+        order.proofCheck = null;
       }
       await s.set(store.KEYS.orders, state.orders);
       return { order: order };
     });
+    // Buyer push when payment first becomes verified (Lunas).
+    if (body.ok && prevPayStatus !== "dibayar")
+      await push.notifyBuyerPaid(out.order);
     return send(res, 200, { ok: true, order: out.order });
   } catch (e) {
     return adminCatch(res, e);
@@ -1248,11 +1273,70 @@ async function epPushUnsubscribe(req, res, body) {
   }
 }
 
+/* ---------------- web push (buyer order notifications) ----------------
+ * A buyer device subscribes right after checkout. Ownership proof: the
+ * order number plus the checkout email (primary) — or, when the order
+ * has no email (email is optional at checkout), the checkout phone.
+ * A logged-in buyer who owns the order also passes. Without a match
+ * nothing is stored, so nobody can subscribe to someone else's order. */
+async function epPushBuyerSubscribe(req, res, body) {
+  const number = String((body && body.orderNumber) || "").trim().toUpperCase();
+  const email = String((body && body.email) || "").trim().toLowerCase();
+  const phone = store.normPhone((body && body.phone) || "");
+  if (!number) return fail(res, 400, "Nomor pesanan wajib diisi.");
+  let order = null;
+  try {
+    await db.tx(async (s) => {
+      const state = await store.ensureSeeded(s);
+      order =
+        state.orders.find((o) => String(o.number).toUpperCase() === number) || null;
+      if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
+      const ctx = findSession(state, req);
+      const orderEmail = String(order.email || "").trim().toLowerCase();
+      const owns =
+        (ctx && order.buyerId && ctx.buyer.id === order.buyerId) ||
+        (orderEmail && email && email === orderEmail) ||
+        (!orderEmail && phone && phone === store.normPhone(order.phone));
+      if (!owns)
+        throw {
+          httpError: [403, "Pesanan ini tidak cocok dengan email/HP checkout-nya."],
+        };
+      await push.saveBuyerSub(body && body.subscription, {
+        email: orderEmail || email,
+        phone: order.phone,
+        buyerId: order.buyerId || null,
+        orderNumber: order.number,
+      });
+    });
+  } catch (e) {
+    if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
+    if (e && /Subscription|Endpoint/.test(e.message || ""))
+      return fail(res, 400, e.message);
+    throw e;
+  }
+  // "Pesanan tercatat" confirmation to the just-subscribed device.
+  await push.notifyBuyerRecorded(order);
+  return send(res, 200, { ok: true, orderNumber: order.number });
+}
+
+/* The push endpoint URL itself is an unguessable capability issued to
+ * that one device, so presenting it is proof enough to unsubscribe it.
+ * Only the buyer list is touched — an admin subscription on the same
+ * device (push_subs) is a separate entry and stays alive. */
+async function epPushBuyerUnsubscribe(req, res, body) {
+  const endpoint = String((body && body.endpoint) || "");
+  if (!endpoint) return fail(res, 400, "Endpoint wajib diisi.");
+  const count = await push.removeBuyerSub(endpoint);
+  return send(res, 200, { ok: true, devices: count });
+}
+
 const ROUTES = {
   "GET /api/bootstrap": epBootstrap,
   "GET /api/push/vapid-public-key": epPushVapidKey,
   "POST /api/push/subscribe": epPushSubscribe,
   "POST /api/push/unsubscribe": epPushUnsubscribe,
+  "POST /api/push/buyer-subscribe": epPushBuyerSubscribe,
+  "POST /api/push/buyer-unsubscribe": epPushBuyerUnsubscribe,
   "POST /api/bootstrap": epBootstrap,
   "POST /api/auth/register/start": epRegisterStart,
   "POST /api/auth/register/verify": epRegisterVerify,

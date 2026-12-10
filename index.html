@@ -263,6 +263,10 @@ footer{background:var(--brown);color:#fff;padding:44px 20px 120px}
 .admin-btns button.primary{background:var(--brown);color:#fff}
 .admin-btns button.danger{border-color:#b00;color:#b00}
 .proof-thumb{max-width:180px;max-height:240px;object-fit:contain;border:1px solid #ddd;margin-top:8px}
+.proof-check{font-size:12px;margin-top:6px;padding:8px 10px;border:1px solid #ddd;border-radius:8px;line-height:1.5}
+.proof-check.tinggi{background:#fdecec;border-color:#e5a3a3;color:#7a1414}
+.proof-check.sedang{background:#fff4e0;border-color:#e8c98a;color:#6b4a00}
+.proof-check.rendah{background:#eaf7ee;border-color:#a9d8b8;color:#14532d}
 .order-item input{width:100%;padding:9px;border:1px solid #ccc;margin:4px 0 8px;font-size:14px}
 .pay-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .pay-actions button{flex:1 1 180px}
@@ -540,7 +544,7 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
       <p class="gps-status" id="gpsStatus"></p>
       <div class="field" style="margin-top:12px"><label>Kurir</label><select id="fCourier"></select></div>
       <div class="field"><label>Metode Pembayaran</label><select id="fPay">
-        <option value="Transfer Bank">Transfer Bank</option><option value="DANA">DANA</option><option value="OVO">OVO</option><option value="GoPay">GoPay</option><option value="QRIS">QRIS</option><option value="COD">COD (Bayar di Tempat)</option>
+        <option value="Transfer Bank">Transfer Bank</option><option value="DANA">DANA</option><option value="OVO">OVO</option><option value="GoPay">GoPay</option><option value="QRIS">QRIS</option>
       </select></div>
       <div class="summary-box" id="summaryBox"></div>
       <div id="payInstr"></div>
@@ -658,7 +662,7 @@ var ZONES=['jawa','sumatra','kalimantan','sulawesi','bali_nt','papua_maluku'];
 var ZONE_LABELS={jawa:'Jawa',sumatra:'Sumatra',kalimantan:'Kalimantan',sulawesi:'Sulawesi',bali_nt:'Bali & Nusa Tenggara',papua_maluku:'Papua & Maluku'};
 var DEFAULT_RATES={jne:{jawa:10000,sumatra:18000,kalimantan:25000,sulawesi:27000,bali_nt:16000,papua_maluku:55000},jnt:{jawa:9000,sumatra:17000,kalimantan:24000,sulawesi:26000,bali_nt:15000,papua_maluku:52000},anteraja:{jawa:9500,sumatra:17500,kalimantan:24500,sulawesi:26500,bali_nt:15500,papua_maluku:54000},sicepat:{jawa:11000,sumatra:19000,kalimantan:26000,sulawesi:28000,bali_nt:17000,papua_maluku:58000}};
 var PAY_LABELS={transfer:'Transfer Bank',dana:'DANA',ovo:'OVO',gopay:'GoPay',qris:'QRIS',cod:'COD'};
-var PAY_KEYS={'Transfer Bank':'transfer','DANA':'dana','OVO':'ovo','GoPay':'gopay','QRIS':'qris','COD':'cod'};
+var PAY_KEYS={'Transfer Bank':'transfer','DANA':'dana','OVO':'ovo','GoPay':'gopay','QRIS':'qris'};
 var STATUS_ID={baru:'Baru',diproses:'Diproses',dikirim:'Dikirim',selesai:'Selesai',batal:'Batal'};
 var PAYSTATUS_ID={belum_bayar:'Belum Bayar',menunggu_verifikasi:'Menunggu Verifikasi',dibayar:'Lunas',bayar_di_tempat:'Bayar di Tempat'};
 
@@ -697,7 +701,7 @@ function colorImg(p,color){return (p&&color&&p.colorPhotos&&p.colorPhotos[color]
 function hasZero(p){return Object.keys(p.stock).some(function(k){return p.stock[k]===0})}
 function totalStock(p){return Object.keys(p.stock).reduce(function(a,k){return a+p.stock[k]},0)}
 function mapOrder(o){
-  return {id:o.number,_id:o.id,number:o.number,ts:o.createdAt,cancelledAt:o.cancelledAt||null,cancelReason:o.cancelReason||'',status:STATUS_ID[o.status]||o.status,statusKey:o.status,payStatus:PAYSTATUS_ID[o.paymentStatus]||o.paymentStatus,payStatusKey:o.paymentStatus,proof:o.proof||null,rejected:false,resi:o.resi||'',name:o.name,phone:o.phone,email:o.email||'',prov:o.province,city:o.city,dist:o.district,addr:o.address,postal:o.postal||'',courier:o.courierLabel||COURIER_LABEL[o.courier]||o.courier,courierKey:o.courier,pay:PAY_LABELS[o.paymentMethod]||o.paymentMethod,payKey:o.paymentMethod,items:(o.items||[]).map(function(it){var p=prodById(it.productId);return {productId:it.productId,name:it.name,color:it.color,size:it.size,qty:it.qty,price:it.price,img:p?colorImg(p,it.color):''}}),subtotal:o.subtotal,ship:o.shippingCost,total:o.total,freeShipping:!!o.freeShipping,buyerId:o.buyerId};
+  return {id:o.number,_id:o.id,number:o.number,ts:o.createdAt,cancelledAt:o.cancelledAt||null,cancelReason:o.cancelReason||'',status:STATUS_ID[o.status]||o.status,statusKey:o.status,payStatus:PAYSTATUS_ID[o.paymentStatus]||o.paymentStatus,payStatusKey:o.paymentStatus,proof:o.proof||null,proofCheck:o.proofCheck||null,rejected:false,resi:o.resi||'',name:o.name,phone:o.phone,email:o.email||'',prov:o.province,city:o.city,dist:o.district,addr:o.address,postal:o.postal||'',courier:o.courierLabel||COURIER_LABEL[o.courier]||o.courier,courierKey:o.courier,pay:PAY_LABELS[o.paymentMethod]||o.paymentMethod,payKey:o.paymentMethod,items:(o.items||[]).map(function(it){var p=prodById(it.productId);return {productId:it.productId,name:it.name,color:it.color,size:it.size,qty:it.qty,price:it.price,img:p?colorImg(p,it.color):''}}),subtotal:o.subtotal,ship:o.shippingCost,total:o.total,freeShipping:!!o.freeShipping,buyerId:o.buyerId};
 }
 function mergeOrders(list){
   var prev={};orders.forEach(function(o){prev[o.number]=o});
@@ -1047,7 +1051,7 @@ function renderSummary(){
   '<div class="tot">Total Bayar: '+rp(subtotal()+ship)+'</div>';
   var pay=document.getElementById('fPay').value;
   var payKey=PAY_KEYS[pay]||'transfer';
-  var instr=payKey==='cod'?'Bayar tunai ke kurir saat paket diterima. Pastikan ada penerima di alamat tujuan.':(payCfg[payKey]||'');
+  var instr=payCfg[payKey]||'';
   document.getElementById('payInstr').innerHTML=instr?'<div class="pay-instr"><strong>Instruksi '+esc(pay)+':</strong><br>'+esc(instr)+'</div>':'';
 }
 /* GPS */
@@ -1073,7 +1077,7 @@ document.getElementById('gpsBtn').addEventListener('click',function(){
 function buildOrder(){
   var pay=document.getElementById('fPay').value;
   var courierKey=document.getElementById('fCourier').value;
-  return {id:'—',number:'—',ts:Date.now(),status:'Baru',statusKey:'baru',payStatus:(pay==='COD'?'Bayar di Tempat':'Belum Bayar'),payStatusKey:(pay==='COD'?'bayar_di_tempat':'belum_bayar'),proof:null,rejected:false,resi:'',name:document.getElementById('fName').value.trim(),phone:document.getElementById('fPhone').value.trim(),prov:provSel.value,city:citySel.value,dist:distSel.value,addr:document.getElementById('fAddr').value.trim(),courier:COURIER_LABEL[courierKey]||courierKey,pay:pay,items:cart.map(function(i){return {productId:i.id,name:i.name,color:i.color,size:i.size,qty:i.qty,price:i.price,img:i.img}}),subtotal:subtotal(),ship:shipCost(),total:subtotal()+shipCost()};
+  return {id:'—',number:'—',ts:Date.now(),status:'Baru',statusKey:'baru',payStatus:'Belum Bayar',payStatusKey:'belum_bayar',proof:null,rejected:false,resi:'',name:document.getElementById('fName').value.trim(),phone:document.getElementById('fPhone').value.trim(),prov:provSel.value,city:citySel.value,dist:distSel.value,addr:document.getElementById('fAddr').value.trim(),courier:COURIER_LABEL[courierKey]||courierKey,pay:pay,items:cart.map(function(i){return {productId:i.id,name:i.name,color:i.color,size:i.size,qty:i.qty,price:i.price,img:i.img}}),subtotal:subtotal(),ship:shipCost(),total:subtotal()+shipCost()};
 }
 function orderText(o){
   var lines=['PESANAN — RAWSTATE','No. Pesanan: '+(o.number||o.id||'-'),''];
@@ -1116,7 +1120,7 @@ document.getElementById('copyBtn').addEventListener('click',copyOrder);
 function payDeadlineParts(){var pc=payCfg||{};function p(v,mx){var n=Number(v);return isFinite(n)?Math.min(mx,Math.max(0,Math.round(n))):0}return {h:p(pc.deadlineHours,168),m:p(pc.deadlineMinutes,59),s:p(pc.deadlineSeconds,59)}}
 function payDeadlineMs(){var p=payDeadlineParts();var t=p.h*3600+p.m*60+p.s;return (t>=1?t:24*3600)*1000}
 function payDeadlineTs(o){return (o.ts||0)+payDeadlineMs()}
-function isPayable(o){return o.payKey!=='cod'&&o.payStatusKey==='belum_bayar'&&o.statusKey!=='batal'}
+function isPayable(o){return o.payStatusKey==='belum_bayar'&&o.statusKey!=='batal'}
 function fmtCountdown(ms){
   if(ms<0)ms=0;
   var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),ss=s%60;
@@ -1142,7 +1146,6 @@ function payChip(o){
   return '<span class="chip-status '+cls+'">'+esc(o.payStatus)+'</span>';
 }
 function payDetailHTML(o){
-  if(o.payKey==='cod')return '<div class="pay-detail"><strong>COD — Bayar di Tempat</strong><br>Bayar tunai sebesar <strong>'+rp(o.total)+'</strong> ke kurir saat pesanan diterima. Tidak perlu upload bukti bayar.</div>';
   var dest=payCfg[o.payKey]||'';
   return '<div class="pay-detail"><strong>'+esc(o.pay)+'</strong><br>Tujuan pembayaran:<br><span class="acc">'+esc(dest)+'</span><br>Jumlah yang harus dibayar persis: <strong>'+rp(o.total)+'</strong></div>';
 }
@@ -1158,7 +1161,7 @@ function renderPayPage(){
   }else{
   h+=payDetailHTML(o);
   if(isPayable(o))h+=countdownHTML(o);
-  if(o.payKey!=='cod'){
+  if(o.payStatusKey!=='bayar_di_tempat'){
     if(o.payStatus==='Lunas'){
       h+='<div class="pay-instr">Pembayaran sudah terverifikasi admin. Terima kasih — pesananmu sedang kami siapkan.</div>';
       if(o.proof)h+='<img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar yang sudah dikirim">';
@@ -1170,11 +1173,13 @@ function renderPayPage(){
       h+='<div class="upload-box"><div style="font-weight:800;font-size:12px;letter-spacing:.14em">UPLOAD BUKTI BAYAR (FOTO / SCREENSHOT JPG ATAU PNG)</div><input type="file" id="proofFile" accept="image/*" style="margin-top:12px;width:100%"><img id="proofPreview" class="hidden" alt="Pratinjau bukti bayar"><button class="btn-black" id="proofSend" style="width:100%" disabled>Kirim Bukti Bayar</button></div>';
     }
   }else{
-    h+='<div class="pay-instr">Pesanan COD: bayar langsung ke kurir saat paket sampai di alamatmu. Pantau proses pesananmu di menu Pesanan Saya.</div>';
+    h+='<div class="pay-instr">Pesanan lama (bayar di tempat): pantau proses pesananmu di menu Pesanan Saya.</div>';
   }
   }
+  h+='<div id="buyerPushBox"></div>';
   h+='<div class="pay-actions"><button class="btn-black" id="payWA">Kirim ke WhatsApp Admin</button><button class="btn-outline" id="payMyOrders" style="border-color:var(--brown);color:var(--brown)">Lihat Pesanan Saya</button></div>';
   document.getElementById('payBody').innerHTML=h;
+  if(window.renderBuyerPushBox)window.renderBuyerPushBox(o);
   document.getElementById('payWA').addEventListener('click',function(){sendWAOrder(o)});
   document.getElementById('payMyOrders').addEventListener('click',function(){closeModal('payModal');renderMyOrders();openModal('ordersModal')});
   var pf=document.getElementById('proofFile');
@@ -1229,7 +1234,7 @@ function orderCardEl(o){
   if((o.status==='Dikirim'||o.status==='Selesai')&&o.resi)h+='<div class="resi-box">No. Resi ('+esc(o.courier)+'): <strong>'+esc(o.resi)+'</strong><button class="copy-btn" data-copy-resi="'+esc(o.resi)+'">Salin Resi</button></div>';
   h+='<div class="oc-total"><span>Total Bayar</span><span>'+rp(o.total)+'</span></div>';
   if(isPayable(o))h+=countdownHTML(o);
-  if(o.payStatus==='Belum Bayar'&&o.payKey!=='cod'&&o.statusKey!=='batal')h+='<button class="btn-black" data-pay-now="'+esc(o.number)+'" style="width:100%;margin-top:10px">Bayar Sekarang</button>';
+  if(o.payStatus==='Belum Bayar'&&o.statusKey!=='batal')h+='<button class="btn-black" data-pay-now="'+esc(o.number)+'" style="width:100%;margin-top:10px">Bayar Sekarang</button>';
   h+=ratingHTML(o);
   card.innerHTML=h;
   card.querySelectorAll('[data-pay-now]').forEach(function(b){b.addEventListener('click',function(){closeModal('ordersModal');openPayPage(b.dataset.payNow)})});
@@ -1680,12 +1685,22 @@ function renderAdminOrders(to){
   }
   list.forEach(function(o){to.appendChild(buildOrderCard(o))});
 }
+
+/* Label risiko keaslian bukti bayar dari server (heuristik — bukan vonis). */
+function proofCheckHTML(o){
+  var c=o.proofCheck;if(!c)return '<div class="proof-check sedang"><strong>Cek keaslian bukti:</strong> belum diperiksa (bukti lama). Tetap cocokkan nominal & mutasi manual.</div>';
+  var h='<div class="proof-check '+esc(c.level||'sedang')+'"><strong>Cek keaslian bukti: '+esc(c.label||'')+'</strong>';
+  if(c.width)h+='<br>'+esc(c.format||'')+' '+c.width+'×'+c.height+' • '+Math.round((c.bytes||0)/1024)+' KB';
+  if(c.reasons&&c.reasons.length)h+='<br>• '+c.reasons.map(esc).join('<br>• ');
+  h+='<br><span style="opacity:.75">Bantuan heuristik, bukan bukti pasti — tetap cocokkan nominal & mutasi rekening sebelum verifikasi.</span></div>';
+  return h;
+}
 function buildOrderCard(o){
     var d=document.createElement('div');d.className='order-item';
     var h='<div style="font-size:12.5px;font-weight:800;letter-spacing:.03em;color:#8E1414;margin-bottom:6px">'+esc(fmtTanggal(o.ts))+'</div>';
     h+='<div style="white-space:pre-wrap">'+esc(orderText(o))+'</div>';
     if(o.statusKey==='batal')h+='<div style="font-size:12px;font-weight:800;color:#b00;margin-top:6px">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+(o.cancelledAt?' • '+esc(fmtTanggal(o.cancelledAt)):'')+'</div>';
-    if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar '+esc(o.number)+'">';
+    if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar '+esc(o.number)+'">'+proofCheckHTML(o);
     h+='<label style="font-size:12px;font-weight:800">Nomor Resi (wajib diisi untuk status Dikirim)</label><input data-resi value="'+esc(o.resi||'')+'" placeholder="Contoh: JP1234567890">';
     h+='<div class="admin-btns">';
     if(o.payStatus==='Menunggu Verifikasi')h+='<button class="primary" data-act="verify">Verifikasi Pembayaran</button><button class="danger" data-act="reject">Tolak Bukti</button>';
@@ -1891,13 +1906,13 @@ function renderAdmin(){
   +'<label style="font-size:12px;flex:1">Jam<input type="number" min="0" max="168" step="1" data-paycfg-deadline-h value="'+dlP.h+'"></label>'
   +'<label style="font-size:12px;flex:1">Menit<input type="number" min="0" max="59" step="1" data-paycfg-deadline-m value="'+dlP.m+'"></label>'
   +'<label style="font-size:12px;flex:1">Detik<input type="number" min="0" max="59" step="1" data-paycfg-deadline-s value="'+dlP.s+'"></label></div>'
-  +'<p style="font-size:12px;color:#777;margin:8px 0 0">Pesanan non-COD yang belum bayar lewat batas ini otomatis dibatalkan dan stoknya kembali. COD tidak memakai timer ini.</p>';
+  +'<p style="font-size:12px;color:#777;margin:8px 0 0">Pesanan yang belum bayar lewat batas ini otomatis dibatalkan dan stoknya kembali.</p>';
   ts.innerHTML='<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em">Pengaturan Ongkir</h3>'+
   '<div class="admin-item"><label style="font-size:12px">Kota Asal Pengiriman</label><input data-set="originCity" value="'+esc(shipCfg.originCity||'')+'">'+
   '<label style="font-size:12px">Ambang Gratis Ongkir (Rp, 0 = nonaktif)</label><input type="number" min="0" data-set="freeThreshold" value="'+(shipCfg.freeThreshold||0)+'"></div>'+
   rateInputs+
   '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:16px">Tujuan Pembayaran (tampil di halaman pembayaran pembeli)</h3><div class="admin-item">'+payInputs+'</div>'+
-  '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:16px">Batas Waktu Pembayaran (Non-COD)</h3><div class="admin-item">'+dlInputs+'</div>'+
+  '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:16px">Batas Waktu Pembayaran</h3><div class="admin-item">'+dlInputs+'</div>'+
   '<button class="btn-black" id="saveSettings">Simpan Pengaturan</button>'+
   '<h3 style="color:#3E2F23;font-size:13px;letter-spacing:.12em;margin-top:20px">Keamanan Admin</h3><div class="admin-item">'+
   '<label style="font-size:12px">Email Pemilik (untuk lupa PIN)</label><input data-sec="email" type="email" value="'+esc(adminEmail)+'">'+
@@ -2081,6 +2096,63 @@ if(location.hash==='#admin')showAdminPage();
     }).then(function(){toast('Notif order dimatikan di perangkat ini.');pushRefresh();})
     .catch(function(){pushRefresh();});
   }
+  /* ---- Notif pesanan untuk PEMBELI (halaman pembayaran) ----
+   * Langganan pembeli terpisah dari admin di server. Matikan di sini
+   * hanya menghapus langganan pembeli di server — subscription browser
+   * TIDAK di-unsubscribe, supaya notif admin di perangkat yang sama
+   * (kalau ada) tidak ikut mati. */
+  var BUYER_PUSH_FLAG='laras_merahprod_buyerpush';
+  window.renderBuyerPushBox=function(o){
+    var box=document.getElementById('buyerPushBox');
+    if(!box||!o)return;
+    function draw(html){box.innerHTML=html?'<div class="pay-instr" style="margin-top:12px">'+html+'</div>':'';}
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)){
+      if(isIos()&&!isStandalone()){
+        draw('Mau notif status pesanan? Di iPhone: tap Share di Safari → "Tambahkan ke Layar Utama" → buka RAWSTATE dari ikon itu, lalu aktifkan notif pesanan di halaman ini.');
+      }else draw('');
+      return;
+    }
+    if(window.Notification&&Notification.permission==='denied'){
+      draw('Izin notifikasi ditolak di browser ini. Buka pengaturan situs → Notifikasi → Izinkan, lalu buka lagi halaman ini untuk notif status pesanan.');
+      return;
+    }
+    navigator.serviceWorker.ready.then(function(reg){
+      return reg.pushManager.getSubscription();
+    }).then(function(sub){
+      if(sub&&load(BUYER_PUSH_FLAG,null)){
+        draw('<strong>Notif pesanan aktif</strong> di perangkat ini — kami kabari saat pembayaran terverifikasi dan saat paket dikirim. <button class="btn-outline" id="buyerPushOff" style="border-color:var(--brown);color:var(--brown);margin-top:8px">Matikan</button>');
+        document.getElementById('buyerPushOff').addEventListener('click',function(){
+          api('push/buyer-unsubscribe',{body:{endpoint:sub.endpoint}}).catch(function(){}).then(function(){
+            save(BUYER_PUSH_FLAG,null);
+            toast('Notif pesanan dimatikan di perangkat ini.');
+            window.renderBuyerPushBox(o);
+          });
+        });
+      }else{
+        draw('<strong>Notif status pesanan</strong><br>Aktifkan biar kami kabari langsung di HP ini saat pembayaran terverifikasi dan saat paket dikirim.<br><button class="btn-black" id="buyerPushOn" style="margin-top:8px">Aktifkan notif pesanan</button>');
+        document.getElementById('buyerPushOn').addEventListener('click',function(){
+          if(!window.Notification){toast('Browser ini tidak mendukung notifikasi.');return;}
+          Notification.requestPermission().then(function(perm){
+            if(perm!=='granted'){toast('Izin notifikasi tidak diberikan.');window.renderBuyerPushBox(o);return null;}
+            return navigator.serviceWorker.ready;
+          }).then(function(reg){
+            if(!reg)return null;
+            return api('push/vapid-public-key').then(function(j){
+              return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64ToUint8(j.publicKey)});
+            });
+          }).then(function(sub2){
+            if(!sub2)return null;
+            return api('push/buyer-subscribe',{body:{subscription:sub2.toJSON(),orderNumber:o.number,email:o.email||'',phone:o.phone||''}});
+          }).then(function(j){
+            if(!j)return;
+            save(BUYER_PUSH_FLAG,1);
+            toast('Notif pesanan aktif. Cek notifikasi masuknya ya.');
+            window.renderBuyerPushBox(o);
+          }).catch(function(e){toast('Gagal mengaktifkan notif: '+(e&&e.message?e.message:e));});
+        });
+      }
+    }).catch(function(){draw('');});
+  };
   var adminPageEl=document.getElementById('adminPage');
   var adminUnlockedEl=document.getElementById('adminUnlocked');
   if(adminPageEl&&window.MutationObserver){

@@ -732,6 +732,90 @@ async function t(name, fn) {
     assert.strictEqual(now.code, 200, "reset PIN must work");
   });
 
+  /* ---------- buyer web push: subscribe bound to own order only ---------- */
+  await t("push/buyer-subscribe validates order ownership; buyer KV separate from admin", async () => {
+    const crypto = require("crypto");
+    const ecdh = crypto.createECDH("prime256v1");
+    ecdh.generateKeys();
+    const b64u = (b) =>
+      Buffer.from(b).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const sub = {
+      endpoint: "https://127.0.0.1:9/buyer-push-test",
+      keys: {
+        p256dh: b64u(ecdh.getPublicKey(null, "uncompressed")),
+        auth: b64u(crypto.randomBytes(16)),
+      },
+    };
+    // order1 belongs to email2 — a stranger email must be rejected.
+    const wrong = await call("POST", "/api/push/buyer-subscribe", {
+      subscription: sub,
+      orderNumber: order1.number,
+      email: "orang.lain@example.com",
+      phone: "080000000000",
+    });
+    assert.strictEqual(wrong.code, 403, JSON.stringify(wrong.body));
+    const missing = await call("POST", "/api/push/buyer-subscribe", {
+      subscription: sub,
+      orderNumber: "RAWSTATE-99999",
+      email: email2,
+    });
+    assert.strictEqual(missing.code, 404);
+    // Correct checkout email passes (case-insensitive).
+    const ok = await call("POST", "/api/push/buyer-subscribe", {
+      subscription: sub,
+      orderNumber: order1.number,
+      email: email2.toUpperCase(),
+      phone: order1.phone,
+    });
+    assert.strictEqual(ok.code, 200, JSON.stringify(ok.body));
+    let buyerSubs = await db.get("push_subs_buyer");
+    assert.strictEqual(buyerSubs.length, 1);
+    assert.deepStrictEqual(buyerSubs[0].orders, [order1.number]);
+    assert.strictEqual(buyerSubs[0].email, email2);
+    // Admin subscription list untouched by buyer flow.
+    const adminSubs = await db.get("push_subs");
+    assert(!adminSubs || adminSubs.length === 0, "admin push_subs must stay empty");
+    // Guest order without email: checkout phone is the proof.
+    const guest = await call("POST", "/api/orders/create", {
+      name: "Tamu Push",
+      phone: "081299988877",
+      email: "",
+      province: "Jawa Barat",
+      city: "Kota Bandung",
+      district: "Coblong",
+      address: "Jl. Tamu Push No. 3",
+      postal: "40135",
+      paymentMethod: "cod",
+      courier: "jnt",
+      items: [{ productId: 2, size: "S", color: "Hitam", qty: 1 }],
+    });
+    assert.strictEqual(guest.code, 200, JSON.stringify(guest.body));
+    const badPhone = await call("POST", "/api/push/buyer-subscribe", {
+      subscription: sub,
+      orderNumber: guest.body.order.number,
+      email: "",
+      phone: "080000000000",
+    });
+    assert.strictEqual(badPhone.code, 403);
+    const byPhone = await call("POST", "/api/push/buyer-subscribe", {
+      subscription: sub,
+      orderNumber: guest.body.order.number,
+      email: "",
+      phone: "+62 812-9998-8877",
+    });
+    assert.strictEqual(byPhone.code, 200, JSON.stringify(byPhone.body));
+    buyerSubs = await db.get("push_subs_buyer");
+    assert.strictEqual(buyerSubs.length, 1, "same device merges, no duplicate entry");
+    assert.strictEqual(buyerSubs[0].orders.length, 2);
+    // Unsubscribe removes only the buyer entry.
+    const un = await call("POST", "/api/push/buyer-unsubscribe", {
+      endpoint: sub.endpoint,
+    });
+    assert.strictEqual(un.code, 200, JSON.stringify(un.body));
+    buyerSubs = await db.get("push_subs_buyer");
+    assert.strictEqual(buyerSubs.length, 0);
+  });
+
   /* ---------- single-function dispatch via __p (vercel.json rewrites) ---------- */
   await t("rewrite dispatch: /api/index.js?__p=<path> routes correctly", async () => {
     const res = await call("GET", "/api/index.js?__p=/api/bootstrap");

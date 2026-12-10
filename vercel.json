@@ -32,6 +32,14 @@
       "destination": "/api/index.js?__p=/api/push/unsubscribe"
     },
     {
+      "source": "/api/push/buyer-subscribe",
+      "destination": "/api/index.js?__p=/api/push/buyer-subscribe"
+    },
+    {
+      "source": "/api/push/buyer-unsubscribe",
+      "destination": "/api/index.js?__p=/api/push/buyer-unsubscribe"
+    },
+    {
       "source": "/api/auth/register/start",
       "destination": "/api/index.js?__p=/api/auth/register/start"
     },

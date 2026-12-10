@@ -9,8 +9,12 @@
  * vendor's push endpoint (FCM / Mozilla / Apple). 100% free.
  *
  * Storage (KV):
- *   settings_push -> { publicKey, privateJwk }   (generated once)
- *   push_subs     -> [ { endpoint, keys: { p256dh, auth } }, ... ]
+ *   settings_push   -> { publicKey, privateJwk }   (generated once)
+ *   push_subs       -> [ { endpoint, keys: { p256dh, auth } }, ... ]  (admin)
+ *   push_subs_buyer -> [ { endpoint, keys, email, phone, buyerId,
+ *                          orders: [orderNumber, ...], createdAt, updatedAt } ]
+ *                      (buyer devices, bound to their orders — separate
+ *                      from admin subs so the two never disturb each other)
  *
  * Failure contract: every exported async function swallows its own
  * errors — a broken push must NEVER break checkout or admin flows.
@@ -20,7 +24,10 @@ const https = require("https");
 const db = require("./db");
 
 const SUBS_KEY = "push_subs";
+const BUYER_SUBS_KEY = "push_subs_buyer";
 const CFG_KEY = "settings_push";
+const BUYER_SUBS_MAX = 500; // global cap, oldest pruned first
+const BUYER_ORDERS_MAX = 30; // order numbers remembered per device
 const PUSH_TIMEOUT_MS = 3500;
 
 /* ---------------- base64url ---------------- */
@@ -195,32 +202,40 @@ async function removeSub(endpoint) {
   return next.length;
 }
 
+/* Send one payload object to a list of subscriptions.
+ * Returns { sent, dead: [endpoint, ...] } — caller prunes the dead
+ * (404/410) from whichever KV list they came from. Never throws. */
+async function sendToSubs(subs, payloadObj) {
+  const vapid = await getVapid();
+  const plaintext = Buffer.from(JSON.stringify(payloadObj), "utf8");
+  let sent = 0;
+  const dead = [];
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        const audience = new URL(sub.endpoint).origin;
+        const jwt = vapidJwt(audience, vapid);
+        const body = encryptPayload(sub.keys.p256dh, sub.keys.auth, plaintext);
+        const r = await postToPushEndpoint(sub.endpoint, body, jwt, vapid.publicKey);
+        if (r.status >= 200 && r.status < 300) sent++;
+        else if (r.status === 404 || r.status === 410) dead.push(sub.endpoint);
+      } catch (_) {
+        /* one bad device must not affect the others */
+      }
+    })
+  );
+  return { sent: sent, dead: dead };
+}
+
 /* Send one payload object to every registered admin device.
  * Dead subscriptions (404/410) are pruned. Never throws. */
 async function sendToAll(payloadObj) {
   try {
     const subs = await loadSubs();
     if (!subs.length) return { sent: 0, pruned: 0 };
-    const vapid = await getVapid();
-    const plaintext = Buffer.from(JSON.stringify(payloadObj), "utf8");
-    let sent = 0;
-    const dead = [];
-    await Promise.all(
-      subs.map(async (sub) => {
-        try {
-          const audience = new URL(sub.endpoint).origin;
-          const jwt = vapidJwt(audience, vapid);
-          const body = encryptPayload(sub.keys.p256dh, sub.keys.auth, plaintext);
-          const r = await postToPushEndpoint(sub.endpoint, body, jwt, vapid.publicKey);
-          if (r.status >= 200 && r.status < 300) sent++;
-          else if (r.status === 404 || r.status === 410) dead.push(sub.endpoint);
-        } catch (_) {
-          /* one bad device must not affect the others */
-        }
-      })
-    );
-    for (const ep of dead) await removeSub(ep);
-    return { sent: sent, pruned: dead.length };
+    const r = await sendToSubs(subs, payloadObj);
+    for (const ep of r.dead) await removeSub(ep);
+    return { sent: r.sent, pruned: r.dead.length };
   } catch (e) {
     console.error("[push] sendToAll failed:", e && e.message);
     return { sent: 0, pruned: 0 };
@@ -259,12 +274,147 @@ async function notifyNewOrder(order) {
   }
 }
 
+/* ---------------- buyer subscriptions ----------------
+ * One entry per device (endpoint). The handler validates that the
+ * order really belongs to the email/phone before calling saveBuyerSub;
+ * this module only stores and sends. */
+
+function normEmail(e) {
+  return String(e || "").trim().toLowerCase();
+}
+function normPhone(p) {
+  let d = String(p || "").replace(/\D/g, "");
+  if (d.indexOf("62") === 0) d = "0" + d.slice(2);
+  return d;
+}
+
+async function loadBuyerSubs() {
+  const subs = await db.get(BUYER_SUBS_KEY);
+  return Array.isArray(subs) ? subs : [];
+}
+
+/* Bind a device to an order. Re-subscribing the same endpoint merges:
+ * the order number is added, identity fields refreshed. */
+async function saveBuyerSub(subscription, ident) {
+  const ep = String((subscription && subscription.endpoint) || "");
+  if (!ep || !subscription.keys || !subscription.keys.p256dh || !subscription.keys.auth)
+    throw new Error("Subscription tidak lengkap.");
+  if (!/^https:\/\//.test(ep)) throw new Error("Endpoint push tidak valid.");
+  const subs = await loadBuyerSubs();
+  const now = Date.now();
+  let entry = subs.find((x) => x.endpoint === ep);
+  if (!entry) {
+    entry = { endpoint: ep, orders: [], createdAt: now };
+    subs.push(entry);
+  }
+  entry.keys = {
+    p256dh: String(subscription.keys.p256dh),
+    auth: String(subscription.keys.auth),
+  };
+  if (ident.email) entry.email = normEmail(ident.email);
+  if (ident.phone) entry.phone = normPhone(ident.phone);
+  if (ident.buyerId) entry.buyerId = ident.buyerId;
+  if (ident.orderNumber && entry.orders.indexOf(ident.orderNumber) < 0)
+    entry.orders.push(ident.orderNumber);
+  entry.orders = entry.orders.slice(-BUYER_ORDERS_MAX);
+  entry.updatedAt = now;
+  const next = subs.slice(-BUYER_SUBS_MAX);
+  await db.set(BUYER_SUBS_KEY, next);
+  return next.length;
+}
+
+async function removeBuyerSub(endpoint) {
+  const subs = await loadBuyerSubs();
+  const next = subs.filter((x) => x.endpoint !== String(endpoint || ""));
+  if (next.length !== subs.length) await db.set(BUYER_SUBS_KEY, next);
+  return next.length;
+}
+
+/* Devices that should hear about this order: bound to the order number,
+ * or same buyer account, or same checkout email. */
+function buyerSubsForOrder(subs, order) {
+  const email = normEmail(order.email);
+  return subs.filter(
+    (x) =>
+      (Array.isArray(x.orders) && x.orders.indexOf(order.number) >= 0) ||
+      (order.buyerId && x.buyerId === order.buyerId) ||
+      (email && x.email === email)
+  );
+}
+
+async function notifyBuyer(order, payloadObj) {
+  try {
+    const subs = buyerSubsForOrder(await loadBuyerSubs(), order);
+    if (!subs.length) return { sent: 0, pruned: 0 };
+    const r = await sendToSubs(subs, payloadObj);
+    for (const ep of r.dead) await removeBuyerSub(ep);
+    return { sent: r.sent, pruned: r.dead.length };
+  } catch (e) {
+    console.error("[push] notifyBuyer failed:", e && e.message);
+    return { sent: 0, pruned: 0 };
+  }
+}
+
+function buyerRecordedPayload(order) {
+  const cod = order.paymentMethod === "cod";
+  return {
+    title: "Pesanan Tercatat — " + (order.number || "RAWSTATE"),
+    body:
+      "Total " + rp(order.total) +
+      (cod
+        ? ". Bayar tunai ke kurir saat paket diterima."
+        : ". Selesaikan pembayaran lalu upload bukti bayarnya ya."),
+    url: "/",
+    tag: "buyer-" + (order.number || order.id || ""),
+  };
+}
+
+function buyerPaidPayload(order) {
+  return {
+    title: "Pembayaran Terverifikasi — " + (order.number || "RAWSTATE"),
+    body: "Pembayaranmu sudah kami terima. Pesanan sedang disiapkan.",
+    url: "/",
+    tag: "buyer-" + (order.number || order.id || ""),
+  };
+}
+
+function buyerShippedPayload(order) {
+  return {
+    title: "Pesanan Dikirim — " + (order.number || "RAWSTATE"),
+    body:
+      "Paketmu sudah jalan via " + (order.courierLabel || order.courier || "kurir") +
+      (order.resi ? ". No. resi: " + order.resi : "."),
+    url: "/",
+    tag: "buyer-" + (order.number || order.id || ""),
+  };
+}
+
+async function notifyBuyerRecorded(order) {
+  return notifyBuyer(order, buyerRecordedPayload(order));
+}
+async function notifyBuyerPaid(order) {
+  return notifyBuyer(order, buyerPaidPayload(order));
+}
+async function notifyBuyerShipped(order) {
+  return notifyBuyer(order, buyerShippedPayload(order));
+}
+
 module.exports = {
   getVapid,
   saveSub,
   removeSub,
   sendToAll,
   notifyNewOrder,
+  saveBuyerSub,
+  removeBuyerSub,
+  loadBuyerSubs,
+  notifyBuyerRecorded,
+  notifyBuyerPaid,
+  notifyBuyerShipped,
+  _buyerSubsForOrder: buyerSubsForOrder,
+  _buyerRecordedPayload: buyerRecordedPayload,
+  _buyerPaidPayload: buyerPaidPayload,
+  _buyerShippedPayload: buyerShippedPayload,
   // exported for tests
   _encryptPayload: encryptPayload,
   _vapidJwt: vapidJwt,
