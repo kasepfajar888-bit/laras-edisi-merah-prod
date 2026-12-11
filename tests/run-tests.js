@@ -959,6 +959,58 @@ async function t(name, fn) {
     assert.strictEqual(buyerSubs.length, 0);
   });
 
+  /* ---------- security fixes: OTP rate limit + product image allowlist ---------- */
+  await t("OTP rate limit: 2nd request within 60s is 429, other email unaffected", async () => {
+    const em = "ratelimit@example.com";
+    const first = await call("POST", "/api/auth/register/start", {
+      name: "Rate Limit", phone: "081200000001", email: em, password: "rahasia9",
+    });
+    assert.strictEqual(first.code, 200, JSON.stringify(first.body));
+    const second = await call("POST", "/api/auth/register/start", {
+      name: "Rate Limit", phone: "081200000001", email: em, password: "rahasia9",
+    });
+    assert.strictEqual(second.code, 429, JSON.stringify(second.body));
+    assert(/Tunggu|Terlalu sering/.test(second.body.error), second.body.error);
+    const other = await call("POST", "/api/auth/register/start", {
+      name: "Lain", phone: "081200000002", email: "ratelimit-lain@example.com", password: "rahasia9",
+    });
+    assert.strictEqual(other.code, 200, JSON.stringify(other.body));
+    // 5 requests in an hour -> 6th is 429 even after cooldowns pass.
+    const reqs = await db.get("otp_requests");
+    const mine = reqs.filter((r) => r.type === "register" && r.email === em);
+    assert.strictEqual(mine.length, 1);
+    const old = Date.now() - 61 * 1000;
+    // Backdate the 1st request too so the 60s cooldown has passed.
+    reqs.forEach((r) => { if (r.type === "register" && r.email === em) r.at = old; });
+    for (let i = 0; i < 4; i++)
+      reqs.push({ type: "register", email: em, at: old - i * 1000, expiresAt: Date.now() + 3600000 });
+    await db.set("otp_requests", reqs);
+    const sixth = await call("POST", "/api/auth/register/start", {
+      name: "Rate Limit", phone: "081200000001", email: em, password: "rahasia9",
+    });
+    assert.strictEqual(sixth.code, 429, JSON.stringify(sixth.body));
+    assert(/1 jam/.test(sixth.body.error), sixth.body.error);
+  });
+
+  await t("save-products rejects unsafe image URLs (javascript:/data:text)", async () => {
+    // NOTE: earlier tests changed the admin PIN; current PIN is pin-final-456.
+    const pinH = { "x-admin-pin": "pin-final-456" };
+    const evil = JSON.parse(JSON.stringify(boot.products));
+    evil[0].img = "javascript:alert(1)";
+    const bad = await call("POST", "/api/admin/save-products", { products: evil }, pinH);
+    assert.strictEqual(bad.code, 400, JSON.stringify(bad.body));
+    evil[0].img = "data:text/html,<script>alert(1)</script>";
+    const bad2 = await call("POST", "/api/admin/save-products", { products: evil }, pinH);
+    assert.strictEqual(bad2.code, 400, JSON.stringify(bad2.body));
+    const ok = JSON.parse(JSON.stringify(boot.products));
+    ok[0].img = "https://example.com/foto.jpg";
+    const good = await call("POST", "/api/admin/save-products", { products: ok }, pinH);
+    assert.strictEqual(good.code, 200, JSON.stringify(good.body));
+    // restore seed products for later tests
+    const back = await call("POST", "/api/admin/save-products", { products: boot.products }, pinH);
+    assert.strictEqual(back.code, 200, JSON.stringify(back.body));
+  });
+
   /* ---------- single-function dispatch via __p (vercel.json rewrites) ---------- */
   await t("rewrite dispatch: /api/index.js?__p=<path> routes correctly", async () => {
     const res = await call("GET", "/api/index.js?__p=/api/bootstrap");

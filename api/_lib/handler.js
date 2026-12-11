@@ -19,6 +19,12 @@ const flashsale = require("./flashsale");
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_TTL = 10 * 60 * 1000; // 10 minutes
 const OTP_MAX_ATTEMPTS = 5;
+/* OTP request rate limit (per type+email, KV-backed so it holds across
+ * serverless instances): 60 detik cooldown antar permintaan, maks 5
+ * permintaan per jam. Mencegah spam kirim email OTP ke satu alamat. */
+const OTP_REQ_COOLDOWN_MS = 60 * 1000;
+const OTP_REQ_MAX_PER_HOUR = 5;
+const OTP_REQ_WINDOW_MS = 60 * 60 * 1000;
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_PROOF_CHARS = 2100000; // ~1.5 MB image as data URL
@@ -106,10 +112,28 @@ function createSession(state, buyerId) {
 /* ---------------- OTP helpers ---------------- */
 
 async function issueOtp(state, storeApi, type, email, payload) {
+  const now = Date.now();
+  // Rate limit: cooldown + max/jam per (type, email), tercatat di KV.
+  const reqs = (state.otpRequests || []).filter((r) => r.expiresAt > now);
+  const mine = reqs.filter((r) => r.type === type && r.email === email);
+  const lastAt = mine.length ? Math.max.apply(null, mine.map((r) => r.at)) : 0;
+  if (now - lastAt < OTP_REQ_COOLDOWN_MS)
+    throw {
+      httpError: [
+        429,
+        "Tunggu " +
+          Math.ceil((OTP_REQ_COOLDOWN_MS - (now - lastAt)) / 1000) +
+          " detik lagi sebelum minta kode baru.",
+      ],
+    };
+  if (mine.length >= OTP_REQ_MAX_PER_HOUR)
+    throw { httpError: [429, "Terlalu sering minta kode — coba lagi 1 jam lagi."] };
+  reqs.push({ type: type, email: email, at: now, expiresAt: now + OTP_REQ_WINDOW_MS });
+  state.otpRequests = reqs.slice(-500);
+  await storeApi.set(store.KEYS.otpRequests, state.otpRequests);
   const code = auth.newOtpCode();
   // Send first; only persist the code if the email actually went out.
   await mail.sendOtpEmail(email, code);
-  const now = Date.now();
   state.otpCodes = state.otpCodes.filter(
     (o) => o.expiresAt > now && !(o.type === type && o.email === email)
   );
@@ -943,11 +967,30 @@ async function epAdminState(req, res) {
   }
 }
 
+/* Image URLs stored for a product must be safe to render in <img src>:
+ * data:image/*, relative/same-origin paths, or https: URLs only. */
+function isSafeImageUrl(u) {
+  const s = String(u == null ? "" : u).trim();
+  if (!s) return true; // empty = no image, allowed
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(s)) return true;
+  if (/^https:\/\//i.test(s)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return false;
+  if (s.indexOf("//") === 0) return false;
+  return true;
+}
+
 async function epAdminSaveProducts(req, res, body) {
   try {
     const out = await adminTx(req, async (state, s) => {
       if (!Array.isArray(body.products))
         throw { httpError: [400, "Data produk tidak valid."] };
+      for (const p of body.products) {
+        const urls = [p.img]
+          .concat(p.colorPhotos ? Object.values(p.colorPhotos) : [])
+          .concat(Array.isArray(p.gallery) ? p.gallery : []);
+        if (urls.some((u) => !isSafeImageUrl(u)))
+          throw { httpError: [400, "URL foto produk tidak valid."] };
+      }
       await s.set(store.KEYS.products, body.products);
       return { products: body.products };
     });
@@ -1431,8 +1474,27 @@ const ROUTES = {
   "POST /api/admin/forgot/verify": epAdminForgotVerify,
 };
 
+/* Light global rate limit (in-memory, per instance): 240 req/menit per IP.
+ * Longgar — checkout normal hanya belasan request. Dilewati bila IP tidak
+ * bisa ditentukan (mis. pemanggilan langsung dari tes). */
+const RL_WINDOW_MS = 60 * 1000;
+const RL_MAX = 240;
+const rlHits = new Map();
+function rateLimited(req) {
+  const fwd = (req.headers && (req.headers["x-forwarded-for"] || req.headers["X-Forwarded-For"])) || "";
+  const ip = String(fwd).split(",")[0].trim() || (req.socket && req.socket.remoteAddress) || "";
+  if (!ip) return false;
+  const now = Date.now();
+  const list = (rlHits.get(ip) || []).filter((t) => now - t < RL_WINDOW_MS);
+  list.push(now);
+  rlHits.set(ip, list);
+  if (rlHits.size > 10000) rlHits.clear();
+  return list.length > RL_MAX;
+}
+
 async function handler(req, res) {
   try {
+    if (rateLimited(req)) return fail(res, 429, "Terlalu banyak permintaan — coba lagi sebentar.");
     const url = new URL(req.url || "/", "http://localhost");
     let path = url.pathname.replace(/\/+$/, "") || "/";
     const rewritten = url.searchParams.get("__p");

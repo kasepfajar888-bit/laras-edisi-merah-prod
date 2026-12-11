@@ -18,10 +18,11 @@ const KEYS = {
   seq: "seq",
   journals: "journals",
   flashSale: "flash_sale",
+  otpRequests: "otp_requests",
 };
 
 async function loadAll(store) {
-  const [products, orders, buyers, ratings, sessions, otpCodes, ship, pay, admin, seq, journals, flashSale] =
+  const [products, orders, buyers, ratings, sessions, otpCodes, ship, pay, admin, seq, journals, flashSale, otpRequests] =
     await Promise.all([
       store.get(KEYS.products),
       store.get(KEYS.orders),
@@ -35,6 +36,7 @@ async function loadAll(store) {
       store.get(KEYS.seq),
       store.get(KEYS.journals),
       store.get(KEYS.flashSale),
+      store.get(KEYS.otpRequests),
     ]);
   return {
     products: products,
@@ -49,6 +51,7 @@ async function loadAll(store) {
     seq: typeof seq === "number" ? seq : 1,
     journals: Array.isArray(journals) ? journals : [],
     flashSale: Array.isArray(flashSale) ? flashSale : [],
+    otpRequests: Array.isArray(otpRequests) ? otpRequests : [],
     _productsWasNull: products === null,
     _shipWasNull: ship === null,
     _payWasNull: pay === null,

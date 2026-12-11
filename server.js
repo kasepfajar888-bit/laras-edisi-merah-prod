@@ -58,15 +58,26 @@ const server = http.createServer((req, res) => {
     handler(req, res);
     return;
   }
+  const SEC_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Content-Security-Policy":
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+      "font-src 'self' https://fonts.gstatic.com data:; " +
+      "img-src 'self' data: https:; " +
+      "connect-src 'self' https://nominatim.openstreetmap.org; " +
+      "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  };
   if ((req.method === "GET" || req.method === "HEAD") && STATIC_FILES[url.split("?")[0]]) {
     const [file, type] = STATIC_FILES[url.split("?")[0]];
     try {
       const data = fs.readFileSync(path.join(__dirname, file));
-      res.writeHead(200, {
+      res.writeHead(200, Object.assign({
         "Content-Type": type,
         "Cache-Control": "no-cache",
-        "X-Content-Type-Options": "nosniff",
-      });
+      }, SEC_HEADERS));
       return res.end(req.method === "HEAD" ? undefined : data);
     } catch (_) {
       /* fall through to the SPA */
@@ -75,12 +86,10 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" || req.method === "HEAD") {
     // Single-page storefront: every non-API page route serves index.html,
     // exactly like the static hosting on Vercel did.
-    res.writeHead(200, {
+    res.writeHead(200, Object.assign({
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-cache",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "strict-origin-when-cross-origin",
-    });
+    }, SEC_HEADERS));
     res.end(req.method === "HEAD" ? undefined : indexHtml);
     return;
   }

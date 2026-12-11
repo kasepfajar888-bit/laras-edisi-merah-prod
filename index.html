@@ -673,7 +673,11 @@ header.scrolled .wordmark img.lg-dark{display:none!important}
 var LS={cart:'laras_merahprod_cart',token:'laras_merahprod_token',refs:'laras_merahprod_refs',adminSession:'laras_merahprod_adminsession'};
 var ADMIN_WA='6285863929641';
 function rp(n){return 'Rp '+Number(n||0).toLocaleString('id-ID')}
-function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c]})}
+/* safeImg: allow only image URLs that cannot break out of an <img src> —
+ * data:image/*, same-origin/relative paths, https: URLs. Anything else
+ * (javascript:, data:text/html, protocol-relative, other schemes) -> ''. */
+function safeImg(u){var s=String(u==null?'':u).trim();if(!s)return '';if(/^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(s))return s;if(/^https:\/\//i.test(s))return s;if(/^[a-z][a-z0-9+.-]*:/i.test(s))return '';if(s.indexOf('//')===0)return '';return s}
 function load(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function normPhone(p){var d=String(p||'').replace(/\D/g,'');if(d.indexOf('62')===0)d='0'+d.slice(2);return d}
@@ -814,7 +818,7 @@ function prodCard(p){
   var favs=load('laras_merahprod_favs',[]);var isFav=favs.indexOf(String(p.id))>=0;
   var eff=effInfo(p);
   var was=eff?'<span class="was">'+rp(p.price)+'</span>':(p.originalPrice&&Number(p.originalPrice)>Number(p.price)?'<span class="was">'+rp(p.originalPrice)+'</span>':'');
-  b.innerHTML='<div class="ph"><img src="'+p.img+'" alt="'+esc(p.name)+'">'
+  b.innerHTML='<div class="ph"><img src="'+esc(safeImg(p.img))+'" alt="'+esc(p.name)+'">'
     +(p.featured?'<span class="tag-org">Rawstate Original</span>':'')
     +(eff?'<span class="flash-badge">-'+eff.percent+'%</span>':'')
     +'<span class="fav'+(isFav?' on':'')+'"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span></div>'
@@ -1033,7 +1037,7 @@ function renderDetail(){
   if(dIm.getAttribute('src')!==target){dIm.style.opacity='0';var pre=new Image();pre.onload=function(){dIm.src=target;dIm.style.opacity='1'};pre.onerror=function(){dIm.src=target;dIm.style.opacity='1'};pre.src=target}
   dIm.alt=dProd.name+' — warna '+dColor;
   var th=document.getElementById('dThumbs');th.innerHTML='';
-  if(photos.length>1){photos.forEach(function(u,i){var tb=document.createElement('button');tb.type='button';tb.className='d-thumb'+(u===dPhoto?' sel':'');tb.setAttribute('aria-label','Foto produk '+(i+1));tb.innerHTML='<img src="'+u+'" alt="">';tb.addEventListener('click',function(){dPhoto=u;renderDetail()});th.appendChild(tb)});}
+  if(photos.length>1){photos.forEach(function(u,i){var tb=document.createElement('button');tb.type='button';tb.className='d-thumb'+(u===dPhoto?' sel':'');tb.setAttribute('aria-label','Foto produk '+(i+1));tb.innerHTML='<img src="'+esc(safeImg(u))+'" alt="">';tb.addEventListener('click',function(){dPhoto=u;renderDetail()});th.appendChild(tb)});}
   document.getElementById('dName').textContent=dProd.name;
   var dEff=effInfo(dProd);
   document.getElementById('dPrice').innerHTML=dEff
@@ -1079,7 +1083,7 @@ function renderCart(){
     }else{
       variantHtml='<div class="v">'+esc(it.color)+' • Ukuran '+esc(it.size)+' • '+rp(it.price)+'</div>';
     }
-    row.innerHTML='<img src="'+it.img+'" alt="'+esc(it.name)+'"><div class="ci-mid"><div class="n">'+esc(it.name)+'</div>'+variantHtml+'<div class="qty-row"><span class="qty"><button data-a="min" aria-label="Kurangi">−</button><span>'+it.qty+'</span><button data-a="plus" aria-label="Tambah">+</button></span><button class="remove-btn">Hapus</button></div></div><div class="ci-price">'+rp(it.price*it.qty)+'</div>';
+    row.innerHTML='<img src="'+esc(safeImg(it.img))+'" alt="'+esc(it.name)+'"><div class="ci-mid"><div class="n">'+esc(it.name)+'</div>'+variantHtml+'<div class="qty-row"><span class="qty"><button data-a="min" aria-label="Kurangi">−</button><span>'+it.qty+'</span><button data-a="plus" aria-label="Tambah">+</button></span><button class="remove-btn">Hapus</button></div></div><div class="ci-price">'+rp(it.price*it.qty)+'</div>';
     var cs=row.querySelector('.ci-color'),ss=row.querySelector('.ci-size');
     function applyVariant(){
       if(!p)return;
@@ -1282,10 +1286,10 @@ function renderPayPage(){
   if(o.payStatusKey!=='bayar_di_tempat'){
     if(o.payStatus==='Lunas'){
       h+='<div class="pay-instr">Pembayaran sudah terverifikasi admin. Terima kasih — pesananmu sedang kami siapkan.</div>';
-      if(o.proof)h+='<img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar yang sudah dikirim" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>';
+      if(o.proof)h+='<img class="proof-thumb" src="'+esc(safeImg(o.proof))+'" alt="Bukti bayar yang sudah dikirim" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>';
     }else if(o.payStatus==='Menunggu Verifikasi'){
       h+='<div class="pay-instr">Bukti bayar kamu sudah terkirim dan sedang menunggu verifikasi admin. Status akan berubah menjadi Lunas setelah diverifikasi.</div>';
-      if(o.proof)h+='<img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar yang sudah dikirim" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>';
+      if(o.proof)h+='<img class="proof-thumb" src="'+esc(safeImg(o.proof))+'" alt="Bukti bayar yang sudah dikirim" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>';
     }else{
       if(o.rejected)h+='<p style="color:#b00;font-weight:700;font-size:14px;margin:14px 0 0">Bukti bayar sebelumnya ditolak admin. Silakan upload ulang bukti yang benar.</p>';
       h+='<div class="upload-box"><div style="font-weight:800;font-size:12px;letter-spacing:.14em">UPLOAD BUKTI BAYAR (FOTO / SCREENSHOT JPG ATAU PNG)</div><input type="file" id="proofFile" accept="image/*" style="margin-top:12px;width:100%"><img id="proofPreview" class="hidden" data-proof-zoom alt="Pratinjau bukti bayar" title="Ketuk untuk memperbesar" style="cursor:zoom-in"><button class="btn-black" id="proofSend" style="width:100%" disabled>Kirim Bukti Bayar</button></div>';
@@ -1350,7 +1354,7 @@ function orderCardEl(o){
   var steps=['Baru','Diproses','Dikirim','Selesai'];
   var si=steps.indexOf(o.status);if(si<0)si=0;
   var tl=o.statusKey==='batal'?'<p style="color:#b00;font-weight:700;font-size:13px;margin:10px 0 0">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+'</p>':'<div class="timeline">'+steps.map(function(s,i){var c=i<si?'done':(i===si?(o.status==='Selesai'?'done':'now'):'');return '<div class="tl-step '+c+'">'+s+'</div>'}).join('')+'</div>';
-  var items=o.items.map(function(i){return '<div class="oc-item">'+(i.img?'<img src="'+i.img+'" alt="'+esc(i.name)+'">':'')+'<div><div class="n">'+esc(i.name)+'</div><div class="v">'+esc(i.color)+' • Uk. '+esc(i.size)+' • x'+i.qty+' — '+rp(i.price*i.qty)+'</div></div></div>'}).join('');
+  var items=o.items.map(function(i){return '<div class="oc-item">'+(i.img?'<img src="'+esc(safeImg(i.img))+'" alt="'+esc(i.name)+'">':'')+'<div><div class="n">'+esc(i.name)+'</div><div class="v">'+esc(i.color)+' • Uk. '+esc(i.size)+' • x'+i.qty+' — '+rp(i.price*i.qty)+'</div></div></div>'}).join('');
   var h='<div class="oc-head"><span class="oc-id">'+esc(o.number)+'</span>'+payChip(o)+'</div><div class="oc-date">'+new Date(o.ts).toLocaleString('id-ID')+'</div>'+items+tl;
   h+='<div style="font-size:12px;color:#666">Status pesanan: <strong>'+esc(o.status)+'</strong> • Kurir: '+esc(o.courier)+' • Pembayaran: '+esc(o.pay)+'</div>';
   if((o.status==='Dikirim'||o.status==='Selesai')&&o.resi)h+='<div class="resi-box">No. Resi ('+esc(o.courier)+'): <strong>'+esc(o.resi)+'</strong><button class="copy-btn" data-copy-resi="'+esc(o.resi)+'">Salin Resi</button></div>';
@@ -1823,7 +1827,7 @@ function buildOrderCard(o){
     var h='<div style="font-size:12.5px;font-weight:800;letter-spacing:.03em;color:#8E1414;margin-bottom:6px">'+esc(fmtTanggal(o.ts))+'</div>';
     h+='<div style="white-space:pre-wrap">'+esc(orderText(o))+'</div>';
     if(o.statusKey==='batal')h+='<div style="font-size:12px;font-weight:800;color:#b00;margin-top:6px">Dibatalkan'+(o.cancelReason?' — '+esc(o.cancelReason):'')+(o.cancelledAt?' • '+esc(fmtTanggal(o.cancelledAt)):'')+'</div>';
-    if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+o.proof+'" alt="Bukti bayar '+esc(o.number)+'" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>'+proofCheckHTML(o);
+    if(o.proof)h+='<div style="font-size:12px;font-weight:800;margin-top:8px">Bukti Bayar:</div><img class="proof-thumb" src="'+esc(safeImg(o.proof))+'" alt="Bukti bayar '+esc(o.number)+'" title="Ketuk untuk memperbesar"><div class="proof-zoom-hint">Ketuk gambar untuk melihat ukuran besar</div>'+proofCheckHTML(o);
     h+='<label style="font-size:12px;font-weight:800">Nomor Resi (wajib diisi untuk status Dikirim)</label><input data-resi value="'+esc(o.resi||'')+'" placeholder="Contoh: JP1234567890">';
     h+='<div class="admin-btns">';
     if(o.payStatus==='Menunggu Verifikasi')h+='<button class="primary" data-act="verify">Verifikasi Pembayaran</button><button class="danger" data-act="reject">Tolak Bukti</button>';

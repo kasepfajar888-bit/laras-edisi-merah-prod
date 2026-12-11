@@ -15,10 +15,28 @@
  */
 let pool = null;
 let tableReady = null;
+let sslInsecureFallback = false;
 const mem = new Map();
 
 function usePg() {
   return !!process.env.DATABASE_URL;
+}
+
+/* TLS ke Postgres: verifikasi sertifikat secara default (rejectUnauthorized:
+ * true — sertifikat Neon/Vercel Postgres berantai ke CA publik, jadi ini
+ * bekerja). Hanya bila verifikasi gagal (mis. CA kustom/self-signed),
+ * koneksi diulang sekali dengan TLS terenkripsi tapi tanpa verifikasi
+ * (perilaku lama) dan dicatat keras di log — jangan jadikan default.
+ * PGSSL_INSECURE=1 memaksa perilaku lama tanpa percobaan verifikasi.
+ * Catatan: database Neon memang bisa dijangkau dari internet (public
+ * endpoint); aksesnya dijaga password SCRAM di DATABASE_URL (env server
+ * saja, tidak pernah di repo). Untuk lapisan tambahan, aktifkan IP
+ * allowlist di konsol Neon (langkah manual pemilik). */
+function sslOptions() {
+  if (/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)) return false;
+  if (process.env.PGSSL_INSECURE === "1" || sslInsecureFallback)
+    return { rejectUnauthorized: false };
+  return { rejectUnauthorized: true };
 }
 
 function getPool() {
@@ -28,12 +46,19 @@ function getPool() {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
       max: 4,
-      ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
-        ? false
-        : { rejectUnauthorized: false },
+      ssl: sslOptions(),
     });
   }
   return pool;
+}
+
+function isCertError(e) {
+  return (
+    e &&
+    /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|DEPTH_ZERO|ALTNAME|TLS/i.test(
+      String(e.code || "") + " " + String(e.message || "")
+    )
+  );
 }
 
 const CREATE_SQL =
@@ -41,7 +66,29 @@ const CREATE_SQL =
 
 async function ensureTable(client) {
   if (!tableReady) {
-    tableReady = (client || getPool()).query(CREATE_SQL).catch((e) => {
+    tableReady = (async () => {
+      try {
+        await (client || getPool()).query(CREATE_SQL);
+      } catch (e) {
+        if (
+          isCertError(e) &&
+          !sslInsecureFallback &&
+          process.env.PGSSL_INSECURE !== "1"
+        ) {
+          console.error(
+            "[rawstate] DB TLS cert verification failed (" +
+              (e.code || e.message) +
+              "); retrying once with encrypted-but-unverified TLS. " +
+              "Fix the DB cert chain, or set PGSSL_INSECURE=1 to keep the old behavior."
+          );
+          sslInsecureFallback = true;
+          pool = null;
+          await getPool().query(CREATE_SQL);
+        } else {
+          throw e;
+        }
+      }
+    })().catch((e) => {
       tableReady = null;
       throw e;
     });
