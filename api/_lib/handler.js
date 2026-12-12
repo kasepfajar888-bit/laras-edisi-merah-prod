@@ -79,6 +79,25 @@ function bearerToken(req) {
   return m ? m[1].trim() : null;
 }
 
+const BUYER_COOKIE = "rs_buyer";
+const BUYER_FLAG_COOKIE = "rs_buyer_flag";
+function cookieVal(req, name) {
+  const cookie = (req.headers && req.headers.cookie) || "";
+  const m = new RegExp("(?:^|;\\s*)" + name + "=([^;]+)").exec(cookie);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+/* Buyer session lives ONLY in an HttpOnly cookie (never localStorage /
+ * response body), so an XSS flaw cannot read the token. The JS-readable
+ * flag cookie just tells the client a session may exist. */
+function setBuyerSessionCookies(res, token, maxAgeSec) {
+  if (!res || typeof res.setHeader !== "function") return;
+  const base = "; Path=/; SameSite=Lax; Secure";
+  res.setHeader("Set-Cookie", [
+    BUYER_COOKIE + "=" + encodeURIComponent(token) + "; Max-Age=" + maxAgeSec + base + "; HttpOnly",
+    BUYER_FLAG_COOKIE + "=" + (maxAgeSec > 0 ? "1" : "") + "; Max-Age=" + maxAgeSec + base,
+  ]);
+}
+
 function fail(res, code, message) {
   return send(res, code, { ok: false, error: message });
 }
@@ -86,7 +105,7 @@ function fail(res, code, message) {
 /* ---------------- session helpers ---------------- */
 
 function findSession(state, req) {
-  const token = bearerToken(req);
+  const token = bearerToken(req) || cookieVal(req, BUYER_COOKIE);
   if (!token) return null;
   const hash = auth.hashToken(token);
   const now = Date.now();
@@ -276,7 +295,8 @@ async function epRegisterVerify(req, res, body) {
     if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
     throw e;
   }
-  return send(res, 200, { ok: true, token: out.token, buyer: out.buyer });
+  setBuyerSessionCookies(res, out.token, Math.floor(SESSION_TTL / 1000));
+  return send(res, 200, { ok: true, buyer: out.buyer });
 }
 
 async function epLogin(req, res, body) {
@@ -317,11 +337,12 @@ async function epLogin(req, res, body) {
     if (e && e.httpError) return fail(res, e.httpError[0], e.httpError[1]);
     throw e;
   }
-  return send(res, 200, { ok: true, token: out.token, buyer: out.buyer });
+  setBuyerSessionCookies(res, out.token, Math.floor(SESSION_TTL / 1000));
+  return send(res, 200, { ok: true, buyer: out.buyer });
 }
 
 async function epLogout(req, res) {
-  const token = bearerToken(req);
+  const token = bearerToken(req) || cookieVal(req, BUYER_COOKIE);
   if (token) {
     const hash = auth.hashToken(token);
     await db.tx(async (s) => {
@@ -332,6 +353,7 @@ async function epLogout(req, res) {
       );
     });
   }
+  setBuyerSessionCookies(res, "", 0);
   return send(res, 200, { ok: true });
 }
 
@@ -1235,7 +1257,7 @@ async function epAdminSession(req, res) {
       return { token: token, expiresAt: nowMs + ADMIN_SESSION_TTL };
     });
     setAdminSessionCookies(res, out.token, Math.floor(ADMIN_SESSION_TTL / 1000));
-    return send(res, 200, { ok: true, adminSession: out.token, expiresAt: out.expiresAt });
+    return send(res, 200, { ok: true, expiresAt: out.expiresAt });
   } catch (e) {
     return adminCatch(res, e);
   }

@@ -699,7 +699,8 @@ var flashSale=[],serverOffset=0;
 var shipCfg={originCity:'Bandung, Jawa Barat',freeThreshold:300000,rates:JSON.parse(JSON.stringify(DEFAULT_RATES))};
 var payCfg={transfer:'',dana:'',ovo:'',gopay:'',qris:'',deadlineHours:24,deadlineMinutes:0,deadlineSeconds:0};
 var cart=load(LS.cart,[]);
-var token=load(LS.token,null); var me=null;
+try{localStorage.removeItem(LS.token);localStorage.removeItem(LS.adminSession)}catch(e){}
+var token=/(?:^|;\s*)rs_buyer_flag=1/.test(document.cookie||'')?1:null; var me=null;
 var adminPin='',adminAuthed=false,adminEmail='';
 var pendingReg=null,pendingForgot=null,lastOtpSentAt=0;
 var lastOrder=null;
@@ -708,8 +709,6 @@ var lastOrder=null;
 function api(path,opts){
   opts=opts||{};
   var headers={'Content-Type':'application/json'};
-  if(token)headers['Authorization']='Bearer '+token;
-  var asess=load(LS.adminSession,null);if(asess)headers['x-admin-session']=asess;
   if(opts.adminPin)headers['x-admin-pin']=opts.adminPin;
   return fetch('/api/'+path,{method:opts.method||(opts.body?'POST':'GET'),headers:headers,body:opts.body?JSON.stringify(opts.body):undefined})
   .then(function(r){return r.json().catch(function(){return {ok:false,error:'Respons server tidak valid.'};}).then(function(j){if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;});});
@@ -1477,14 +1476,14 @@ function accErr(msg){var e=document.getElementById('accErr');if(e)e.innerHTML='<
 function doLogin(){
   var email=document.getElementById('liEmail').value.trim().toLowerCase(),pass=document.getElementById('liPass').value;
   api('auth/login',{body:{email:email,password:pass}}).then(function(j){
-    token=j.token; me=j.buyer;save(LS.token,token);
+    token=1; me=j.buyer;
     refreshMyOrders();renderAccount();
     toast('Berhasil masuk. Halo, '+(me.name||'').split(' ')[0]+'!');
   }).catch(function(e){accErr(e.message);});
 }
 function doLogout(){
   api('auth/logout',{body:{}}).catch(function(){});
-  token=null; me=null;orders=[];save(LS.token,null);
+  token=null; me=null;orders=[];
   renderAccount();toast('Sampai jumpa!');
 }
 function startRegister(){
@@ -1515,7 +1514,7 @@ function verifyRegister(){
   if(!pendingReg){toast('Belum ada kode yang diminta.');return}
   var v=document.getElementById('otpInput').value.trim();
   api('auth/register/verify',{body:{email:pendingReg.email,code:v}}).then(function(j){
-    token=j.token; me=j.buyer;save(LS.token,token);pendingReg=null;
+    token=1; me=j.buyer;pendingReg=null;
     refreshMyOrders();renderAccount();
     toast('Akun berhasil dibuat. Selamat datang, '+(me.name||'').split(' ')[0]+'!');
   }).catch(function(e){toast(e.message);});
@@ -1695,7 +1694,7 @@ document.getElementById('pinGo').addEventListener('click',function(){
   api('admin/state',{adminPin:val}).then(function(j){
     adminPin=val;adminAuthed=true;
     /* Ingat perangkat ini 30 hari: tukar PIN dengan token sesi server. */
-    api('admin/session',{adminPin:val,method:'POST'}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){});
+    api('admin/session',{adminPin:val,method:'POST'}).catch(function(){});
     applyAdminState(j);
     document.getElementById('pinErr').textContent='';unlockAdminView();
     toast('Selamat datang di Panel Admin.');
@@ -2187,7 +2186,7 @@ function renderAdmin(){
       adminEmail=j.adminEmail||em;
       if(body.newPin){adminPin=body.newPin;
         /* Ganti PIN mencabut sesi semua perangkat — perangkat ini daftar ulang pakai PIN baru. */
-        api('admin/session',{adminPin:body.newPin,method:'POST'}).then(function(sj){if(sj.adminSession)save(LS.adminSession,sj.adminSession);}).catch(function(){save(LS.adminSession,null);});
+        api('admin/session',{adminPin:body.newPin,method:'POST'}).catch(function(){});
       }
       toast('Keamanan admin tersimpan.');renderAdmin();
     }).catch(function(e){toast(e.message);});
@@ -2208,7 +2207,7 @@ api('bootstrap',{method:'GET'}).then(function(j){
         /* Hanya penolakan tegas sesi yang menghapus token (mirip admin).
          * Gagal jaringan / cold-start: coba lagi, token tetap disimpan —
          * pembeli tidak perlu masukin email+password lagi. */
-        if(/Sesi tidak ditemukan|HTTP 401/i.test((e&&e.message)||'')){token=null;me=null;save(LS.token,null);return;}
+        if(/Sesi tidak ditemukan|HTTP 401/i.test((e&&e.message)||'')){token=null;me=null;return;}
         if(tries>0){tries--;return new Promise(function(r){setTimeout(r,1500)}).then(tryMe);}
       });
     };
@@ -2226,11 +2225,11 @@ function hasAdminFlagCookie(){return /(?:^|;\s*)rs_admin_flag=1/.test(document.c
 function clearAdminFlagCookie(){document.cookie='rs_admin_flag=; Max-Age=0; Path=/';}
 function tryRestoreSession(tries){
   if(adminAuthed)return Promise.resolve(true);
-  if(!load(LS.adminSession,null)&&!hasAdminFlagCookie())return Promise.resolve(false);
+  if(!hasAdminFlagCookie())return Promise.resolve(false);
   return api('admin/state').then(function(j){
     adminAuthed=true;applyAdminState(j);return true;
   }).catch(function(e){
-    if(/Sesi|PIN salah/i.test((e&&e.message)||'')){save(LS.adminSession,null);clearAdminFlagCookie();return false;}
+    if(/Sesi|PIN salah/i.test((e&&e.message)||'')){clearAdminFlagCookie();return false;}
     if(tries>0)return new Promise(function(r){setTimeout(r,1500)}).then(function(){return tryRestoreSession(tries-1)});
     return false;
   });
@@ -2248,7 +2247,6 @@ if(location.hash==='#admin')showAdminPage();
   if(!btn)return;
   btn.addEventListener('click',function(){
     api('admin/logout',{method:'POST'}).catch(function(){}).then(function(){
-      save(LS.adminSession,null);
       document.cookie='rs_admin_flag=; Max-Age=0; Path=/';
       adminPin='';adminAuthed=false;
       lockAdminView();

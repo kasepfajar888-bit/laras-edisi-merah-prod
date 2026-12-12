@@ -23,7 +23,8 @@ global.fetch = async (url, opts) => {
 };
 
 function mockRes() {
-  const r = { code: null, body: null };
+  const r = { code: null, body: null, headers: {} };
+  r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
   r.status = (c) => {
     r.code = c;
     return r;
@@ -47,6 +48,14 @@ async function call(method, path, body, headers) {
   return res;
 }
 
+/* Session token now travels ONLY in the HttpOnly rs_buyer cookie. */
+function cookieToken(res) {
+  const sc = res.headers["set-cookie"] || [];
+  const line = sc.find((x) => x.indexOf("rs_buyer=") === 0);
+  assert(line && /HttpOnly/.test(line), "rs_buyer cookie must be HttpOnly");
+  assert(!("token" in (res.body || {})), "token must not be in response body");
+  return decodeURIComponent(line.split(";")[0].slice("rs_buyer=".length));
+}
 function bearer(token) {
   return { authorization: "Bearer " + token };
 }
@@ -167,7 +176,7 @@ async function t(name, fn) {
       code,
     });
     assert.strictEqual(res.code, 200, JSON.stringify(res.body));
-    token1 = res.body.token;
+    token1 = cookieToken(res);
     assert(token1 && token1.length === 64);
     assert.strictEqual(res.body.buyer.email, email1);
     assert.strictEqual(res.body.buyer.passHash, undefined);
@@ -231,7 +240,7 @@ async function t(name, fn) {
       password: "rahasia2",
     });
     assert.strictEqual(l.code, 200);
-    token2 = l.body.token;
+    token2 = cookieToken(l);
     const me = await call("GET", "/api/auth/me", undefined, bearer(token2));
     assert.strictEqual(me.code, 200);
     assert.strictEqual(me.body.buyer.id, buyer2Id);
@@ -312,7 +321,7 @@ async function t(name, fn) {
       code,
     });
     assert.strictEqual(v.code, 200);
-    const mine = await call("GET", "/api/orders/mine", undefined, bearer(v.body.token));
+    const mine = await call("GET", "/api/orders/mine", undefined, bearer(cookieToken(v)));
     assert.strictEqual(mine.code, 200);
     assert(
       mine.body.orders.some((o) => o.id === guestOrder.id && o.buyerId === v.body.buyer.id),
