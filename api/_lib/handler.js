@@ -15,6 +15,7 @@ const push = require("./push");
 const icons = require("./icons");
 const proofcheck = require("./proofcheck");
 const flashsale = require("./flashsale");
+const security = require("./security");
 
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
 const OTP_TTL = 10 * 60 * 1000; // 10 minutes
@@ -229,6 +230,10 @@ async function epRegisterStart(req, res, body) {
   const password = String(body.password || "");
   if (!name || !phone || !email || password.length < 6)
     return fail(res, 400, "Isi nama, HP, email, dan password minimal 6 karakter ya.");
+  const regLenErr = security.lengthError([
+    ["Nama", name, 100], ["Nomor HP", phone, 20], ["Email", email, 120], ["Password", password, 128],
+  ]);
+  if (regLenErr) return fail(res, 400, regLenErr);
   const passHash = await auth.hashPassword(password);
   try {
     await db.tx(async (s) => {
@@ -318,8 +323,10 @@ async function epLogin(req, res, body) {
         };
       const okPw = await auth.verifyPassword(password, buyer.passHash);
       if (!okPw) {
+        security.logEvent("buyer_login_fail", req, email, false).catch(() => {});
         buyer.failedLogins = (buyer.failedLogins || 0) + 1;
         if (buyer.failedLogins >= LOGIN_MAX_FAILS) {
+          security.logEvent("buyer_login_lockout", req, email, true).catch(() => {});
           buyer.lockedUntil = now + LOGIN_LOCK_MS;
           buyer.failedLogins = 0;
         }
@@ -388,6 +395,12 @@ async function epProfileUpdate(req, res, body) {
       const phone = String(body.phone || "").trim();
       if (name) b.name = name;
       if (phone) b.phone = phone;
+      const profLenErr = security.lengthError([
+        ["Nama", name, 100], ["Nomor HP", phone, 20],
+        ["Provinsi", body.province, 60], ["Kota", body.city, 60],
+        ["Kecamatan", body.district, 60], ["Alamat", body.address, 300], ["Kode pos", body.postal, 10],
+      ]);
+      if (profLenErr) throw { httpError: [400, profLenErr] };
       ["province", "city", "district", "address", "postal"].forEach((k) => {
         if (body[k] !== undefined) b[k] = String(body[k] || "").trim();
       });
@@ -566,6 +579,14 @@ async function epOrdersCreate(req, res, body) {
       const itemsIn = Array.isArray(body.items) ? body.items : [];
       if (!name || !phone)
         throw { httpError: [400, "Nama penerima dan nomor HP wajib diisi."] };
+      const ordLenErr = security.lengthError([
+        ["Nama", name, 100], ["Nomor HP", phone, 20], ["Email", email, 120],
+        ["Provinsi", province, 60], ["Kota", city, 60], ["Kecamatan", district, 60],
+        ["Alamat", address, 300], ["Kode pos", postal, 10],
+      ]);
+      if (ordLenErr) throw { httpError: [400, ordLenErr] };
+      if (itemsIn.length > 50)
+        throw { httpError: [400, "Terlalu banyak item dalam satu pesanan."] };
       if (!province || !city || !district || !address)
         throw {
           httpError: [
@@ -587,7 +608,7 @@ async function epOrdersCreate(req, res, body) {
       for (const it of itemsIn) {
         const p = state.products.find((x) => x.id === Number(it.productId));
         if (!p) throw { httpError: [400, "Produk tidak ditemukan."] };
-        const qty = Math.max(1, Math.floor(Number(it.qty) || 0));
+        const qty = Math.min(100, Math.max(1, Math.floor(Number(it.qty) || 0)));
         const v = p.variants.find((x) => x.size === it.size && x.color === it.color);
         if (!v)
           throw { httpError: [400, "Varian " + p.name + " (" + it.color + " / " + it.size + ") tidak tersedia."] };
@@ -767,8 +788,10 @@ function orderAccess(state, req, body, order) {
 
 async function epOrdersProof(req, res, body) {
   const proof = String(body.proof || "");
-  if (proof.indexOf("data:image/") !== 0)
-    return fail(res, 400, "Format bukti harus berupa foto (JPG, PNG, atau WebP).");
+  if (!security.imageKind(proof)) {
+    security.logEvent("proof_invalid_image", req, "orderId=" + (body.orderId || ""), false).catch(() => {});
+    return fail(res, 400, "Format bukti harus berupa foto asli (JPG, PNG, atau WebP).");
+  }
   if (proof.length > MAX_PROOF_CHARS)
     return fail(res, 400, "Foto terlalu besar — maksimal sekitar 1,5 MB ya.");
   let out = null;
@@ -788,6 +811,8 @@ async function epOrdersProof(req, res, body) {
           body.proofMeta || null
         );
       } catch (_) { order.proofCheck = null; }
+      if (order.proofCheck && (order.proofCheck.level === "tinggi" || order.proofCheck.score >= 55))
+        security.logEvent("proof_high_risk", req, order.number + " score=" + (order.proofCheck.score ?? "?"), true).catch(() => {});
       order.paymentStatus = "menunggu_verifikasi";
       await s.set(store.KEYS.orders, state.orders);
       out = { order: order };
@@ -822,7 +847,7 @@ async function epOrdersRate(req, res, body) {
         orderId: order.id,
         productId: pid,
         stars: stars,
-        comment: String(body.comment || "").trim(),
+        comment: String(body.comment || "").trim().slice(0, 500),
         buyerName: order.name,
         createdAt: Date.now(),
       });
@@ -942,7 +967,9 @@ async function adminTx(req, fn) {
     };
   if (!(await adminPinOk(preState, givenPin(req)))) {
     cfg.pinFail = (cfg.pinFail || 0) + 1;
+    security.logEvent("admin_pin_fail", req, "fails=" + cfg.pinFail, cfg.pinFail >= 3).catch(() => {});
     if (cfg.pinFail >= ADMIN_PIN_MAX_FAILS) {
+      security.logEvent("admin_pin_lockout", req, "locked 15m", true).catch(() => {});
       cfg.pinLockedUntil = nowMs + ADMIN_PIN_LOCK_MS;
       cfg.pinFail = 0;
     }
@@ -980,6 +1007,7 @@ async function epAdminState(req, res) {
         shipCfg: state.shipCfg,
         payCfg: state.payCfg,
         adminEmail: state.adminCfg ? state.adminCfg.email : "",
+        securityEvents: await security.recentEvents(50),
         pinCustom: !!(state.adminCfg && state.adminCfg.pinHash),
       };
     });
@@ -1170,7 +1198,7 @@ async function epAdminOrderStatus(req, res, body) {
     const out = await adminTx(req, async (state, s) => {
       const order = state.orders.find((o) => o.id === Number(body.orderId));
       if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
-      const resiIn = body.resi !== undefined ? String(body.resi || "").trim() : "";
+      const resiIn = body.resi !== undefined ? String(body.resi || "").trim().slice(0, 60) : "";
       const effectiveResi = resiIn || order.resi || "";
       if (status === "dikirim" && !effectiveResi)
         throw {
@@ -1502,21 +1530,42 @@ const ROUTES = {
 const RL_WINDOW_MS = 60 * 1000;
 const RL_MAX = 240;
 const rlHits = new Map();
-function rateLimited(req) {
-  const fwd = (req.headers && (req.headers["x-forwarded-for"] || req.headers["X-Forwarded-For"])) || "";
-  const ip = String(fwd).split(",")[0].trim() || (req.socket && req.socket.remoteAddress) || "";
+function rateLimited(req, bucket, max, windowMs) {
+  const ip = security.clientIp(req);
   if (!ip) return false;
+  const key = (bucket || "global") + "|" + ip;
+  const win = windowMs || RL_WINDOW_MS;
   const now = Date.now();
-  const list = (rlHits.get(ip) || []).filter((t) => now - t < RL_WINDOW_MS);
+  const list = (rlHits.get(key) || []).filter((t) => now - t < win);
   list.push(now);
-  rlHits.set(ip, list);
+  rlHits.set(key, list);
   if (rlHits.size > 10000) rlHits.clear();
-  return list.length > RL_MAX;
+  return list.length > (max || RL_MAX);
 }
+/* Per-route IP limits (in-memory per serverless instance; account/PIN
+ * lockouts + OTP limits in KV remain the hard backstop). Generous for
+ * real buyers, tight enough to stop checkout spam / credential stuffing. */
+const ROUTE_LIMITS = {
+  "POST /api/orders/create": [10, 10 * 60 * 1000],
+  "POST /api/orders/proof": [20, 10 * 60 * 1000],
+  "POST /api/orders/track": [30, 10 * 60 * 1000],
+  "POST /api/auth/login": [20, 10 * 60 * 1000],
+  "POST /api/auth/register/start": [10, 60 * 60 * 1000],
+  "POST /api/admin/session": [20, 10 * 60 * 1000],
+  "GET /api/bootstrap": [120, 60 * 1000],
+  "POST /api/bootstrap": [120, 60 * 1000],
+};
 
 async function handler(req, res) {
   try {
-    if (rateLimited(req)) return fail(res, 429, "Terlalu banyak permintaan — coba lagi sebentar.");
+    if (req.method !== "GET" && !security.originOk(req)) {
+      security.logEvent("csrf_origin_reject", req, req.method + " " + (req.url || ""), false).catch(() => {});
+      return fail(res, 403, "Permintaan ditolak (origin tidak cocok).");
+    }
+    if (rateLimited(req)) {
+      security.logEvent("rate_limit_global", req, req.method + " " + (req.url || ""), false).catch(() => {});
+      return fail(res, 429, "Terlalu banyak permintaan — coba lagi sebentar.");
+    }
     const url = new URL(req.url || "/", "http://localhost");
     let path = url.pathname.replace(/\/+$/, "") || "/";
     const rewritten = url.searchParams.get("__p");
@@ -1544,8 +1593,14 @@ async function handler(req, res) {
       });
       return res.end(buf);
     }
-    const route = ROUTES[req.method + " " + path];
+    const routeKey = req.method + " " + path;
+    const route = ROUTES[routeKey];
     if (!route) return fail(res, 404, "Endpoint tidak ditemukan.");
+    const rl = ROUTE_LIMITS[routeKey];
+    if (rl && rateLimited(req, routeKey, rl[0], rl[1])) {
+      security.logEvent("rate_limit_route", req, routeKey, routeKey.indexOf("orders/create") >= 0).catch(() => {});
+      return fail(res, 429, "Terlalu banyak permintaan — coba lagi sebentar.");
+    }
     const body =
       req.method === "GET" ? {} : await readBody(req);
     return await route(req, res, body);

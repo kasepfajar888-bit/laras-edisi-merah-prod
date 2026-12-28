@@ -40,6 +40,10 @@ const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"));
 const STATIC_FILES = {
   "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
   "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
+  "/app-1.js": ["app-1.js", "text/javascript; charset=utf-8"],
+  "/app-2.js": ["app-2.js", "text/javascript; charset=utf-8"],
+  "/app-3.js": ["app-3.js", "text/javascript; charset=utf-8"],
+  "/app-4.js": ["app-4.js", "text/javascript; charset=utf-8"],
 };
 /* Icons are served by the API handler (base64 in api/_lib/icons.js). */
 const HANDLER_FILES = ["/icon-192.png", "/icon-512.png"];
@@ -63,7 +67,7 @@ const server = http.createServer((req, res) => {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Content-Security-Policy":
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+      "default-src 'self'; script-src 'self' data:; " +
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
       "font-src 'self' https://fonts.gstatic.com data:; " +
       "img-src 'self' data: https:; " +

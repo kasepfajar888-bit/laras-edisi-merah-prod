@@ -1,0 +1,125 @@
+"use strict";
+/* Security helpers: client IP, CSRF Origin check, upload magic bytes,
+ * field length limits, and security-event logging + admin push alerts.
+ * Event log lives in KV (security_events, capped) + structured console
+ * line so Vercel logs carry it too. Logging never breaks a request. */
+const db = require("./db");
+const push = require("./push");
+
+const EVENTS_KEY = "security_events";
+const MAX_EVENTS = 200;
+const ALERT_THROTTLE_MS = 15 * 60 * 1000;
+const lastAlertAt = new Map();
+
+function clientIp(req) {
+  const fwd =
+    (req.headers && (req.headers["x-forwarded-for"] || req.headers["X-Forwarded-For"])) || "";
+  return (
+    String(fwd).split(",")[0].trim() ||
+    (req.socket && req.socket.remoteAddress) ||
+    ""
+  );
+}
+
+/* CSRF guard for state-changing requests: browsers always send Origin on
+ * POST; if present its host must match the Host header. Requests without
+ * Origin (curl, tests, same-origin GETs) pass — cookies are SameSite=Lax
+ * on top of this. Sec-Fetch-Site: cross-site is rejected outright. */
+function originOk(req) {
+  const h = req.headers || {};
+  const sfs = String(h["sec-fetch-site"] || h["Sec-Fetch-Site"] || "").toLowerCase();
+  if (sfs === "cross-site") return false;
+  const origin = h.origin || h.Origin || "";
+  if (!origin) return true;
+  const host = h.host || h.Host || "";
+  if (!host) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch (_) {
+    return false;
+  }
+}
+
+/* Validate a data:image/...;base64 proof by magic bytes, and require the
+ * declared MIME to match the actual bytes. Returns "jpeg"|"png"|"webp"
+ * or null. */
+function imageKind(dataUrl) {
+  const m = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(
+    String(dataUrl || "")
+  );
+  if (!m) return null;
+  let head;
+  try {
+    head = Buffer.from(m[2].slice(0, 64), "base64");
+  } catch (_) {
+    return null;
+  }
+  let kind = null;
+  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff)
+    kind = "jpeg";
+  else if (
+    head.length >= 8 &&
+    head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 &&
+    head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a
+  )
+    kind = "png";
+  else if (
+    head.length >= 12 &&
+    head.toString("ascii", 0, 4) === "RIFF" &&
+    head.toString("ascii", 8, 12) === "WEBP"
+  )
+    kind = "webp";
+  if (!kind) return null;
+  const declared = m[1] === "jpg" ? "jpeg" : m[1];
+  return declared === kind ? kind : null;
+}
+
+/* Return an error message if any [label, value, max] exceeds its limit. */
+function lengthError(fields) {
+  for (const [label, value, max] of fields) {
+    if (String(value || "").length > max)
+      return label + " terlalu panjang (maks " + max + " karakter).";
+  }
+  return null;
+}
+
+async function logEvent(type, req, detail, alert) {
+  const ev = {
+    type: type,
+    at: Date.now(),
+    ip: req ? clientIp(req) : "",
+    detail: String(detail || "").slice(0, 200),
+  };
+  console.warn("[security]", JSON.stringify(ev));
+  try {
+    const list = (await db.get(EVENTS_KEY)) || [];
+    list.unshift(ev);
+    await db.set(EVENTS_KEY, list.slice(0, MAX_EVENTS));
+  } catch (_) {}
+  if (alert) {
+    const last = lastAlertAt.get(type) || 0;
+    if (Date.now() - last >= ALERT_THROTTLE_MS) {
+      lastAlertAt.set(type, Date.now());
+      try {
+        await push.sendToAll({
+          title: "Keamanan RAWSTATE",
+          body: type + (ev.detail ? " — " + ev.detail : ""),
+          url: "/#admin",
+          tag: "security-" + type,
+        });
+      } catch (_) {}
+    }
+  }
+  return ev;
+}
+
+async function recentEvents(limit) {
+  try {
+    const list = (await db.get(EVENTS_KEY)) || [];
+    return list.slice(0, limit || 50);
+  } catch (_) {
+    return [];
+  }
+}
+
+module.exports = { clientIp, originOk, imageKind, lengthError, logEvent, recentEvents, EVENTS_KEY };

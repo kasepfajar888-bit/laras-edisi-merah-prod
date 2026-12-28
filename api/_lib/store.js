@@ -77,9 +77,17 @@ async function ensureSeeded(store) {
     await store.set(KEYS.pay, state.payCfg);
     dirty = true;
   }
+  /* One-time migration (owner order 2026-12-28): PIN recovery email
+   * moves from the old personal Gmail default to the store mailbox. */
+  if (state.adminCfg && !state.adminCfg.recoveryEmailMigrated) {
+    if (state.adminCfg.email === "kasepfajar888@gmail.com")
+      state.adminCfg.email = "halo@rawstatestore.my.id";
+    state.adminCfg.recoveryEmailMigrated = true;
+    await store.set(KEYS.admin, state.adminCfg);
+  }
   if (!state.adminCfg) {
     state.adminCfg = {
-      email: String(process.env.ADMIN_EMAIL || "kasepfajar888@gmail.com").toLowerCase(),
+      email: String(process.env.ADMIN_EMAIL || "halo@rawstatestore.my.id").toLowerCase(),
       pinHash: null,
     };
     await store.set(KEYS.admin, state.adminCfg);

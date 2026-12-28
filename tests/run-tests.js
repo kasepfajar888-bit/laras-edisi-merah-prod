@@ -417,7 +417,7 @@ async function t(name, fn) {
       email: "",
     };
     const proofImg =
-      "data:image/png;base64," + Buffer.from("bukti-bayar").toString("base64");
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
     async function mkOrder(method, productId, size, color, phone) {
       const r = await call(
         "POST",
@@ -612,7 +612,7 @@ async function t(name, fn) {
   /* ---------- proof + rating ---------- */
   await t("orders/proof uploads and flips status to menunggu_verifikasi", async () => {
     const proof =
-      "data:image/png;base64," + Buffer.from("fake-png-bytes").toString("base64");
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
     const res = await call(
       "POST",
       "/api/orders/proof",
@@ -835,7 +835,7 @@ async function t(name, fn) {
   await t("admin change-pin: env PIN works until a custom PIN is set", async () => {
     const st = await call("GET", "/api/admin/state", undefined, adminHeaders());
     assert.strictEqual(st.code, 200, JSON.stringify(st.body));
-    assert.strictEqual(st.body.adminEmail, "kasepfajar888@gmail.com");
+    assert.strictEqual(st.body.adminEmail, "halo@rawstatestore.my.id");
     assert.strictEqual(st.body.pinCustom, false);
 
     const short = await call("POST", "/api/admin/change-pin",
