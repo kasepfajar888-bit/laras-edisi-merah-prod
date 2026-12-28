@@ -122,4 +122,28 @@ async function recentEvents(limit) {
   }
 }
 
-module.exports = { clientIp, originOk, imageKind, lengthError, logEvent, recentEvents, EVENTS_KEY };
+/* KV-backed per-IP rate limit for sensitive routes — holds across
+ * serverless instances (in-memory limits do not). Fail-open on DB error
+ * so checkout never breaks because of the limiter itself. */
+async function kvRateLimited(bucket, req, max, windowMs) {
+  const ip = clientIp(req);
+  if (!ip) return false;
+  const crypto = require("crypto");
+  const key = "rl_" + bucket.replace(/[^a-z0-9]+/gi, "_") + "_" +
+    crypto.createHash("sha256").update(ip).digest("hex").slice(0, 16);
+  try {
+    let limited = false;
+    await db.tx(async (s) => {
+      const now = Date.now();
+      const list = ((await s.get(key)) || []).filter((t) => now - t < windowMs);
+      list.push(now);
+      limited = list.length > max;
+      await s.set(key, list.slice(-100));
+    });
+    return limited;
+  } catch (_) {
+    return false;
+  }
+}
+
+module.exports = { clientIp, originOk, imageKind, lengthError, logEvent, recentEvents, kvRateLimited, EVENTS_KEY };

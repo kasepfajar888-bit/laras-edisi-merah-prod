@@ -1597,7 +1597,10 @@ async function handler(req, res) {
     const route = ROUTES[routeKey];
     if (!route) return fail(res, 404, "Endpoint tidak ditemukan.");
     const rl = ROUTE_LIMITS[routeKey];
-    if (rl && rateLimited(req, routeKey, rl[0], rl[1])) {
+    const kvRoutes = ["POST /api/orders/create", "POST /api/auth/login", "POST /api/admin/session", "POST /api/auth/register/start"];
+    if (rl && (kvRoutes.indexOf(routeKey) >= 0
+      ? await security.kvRateLimited(routeKey, req, rl[0], rl[1])
+      : rateLimited(req, routeKey, rl[0], rl[1]))) {
       security.logEvent("rate_limit_route", req, routeKey, routeKey.indexOf("orders/create") >= 0).catch(() => {});
       return fail(res, 429, "Terlalu banyak permintaan — coba lagi sebentar.");
     }
