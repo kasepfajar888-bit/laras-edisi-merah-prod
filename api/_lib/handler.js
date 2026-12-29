@@ -34,6 +34,13 @@ const MAX_PROOF_CHARS = 2100000; // ~1.5 MB image as data URL
 const PAY_METHODS = ["transfer", "dana", "ovo", "gopay", "qris", "ewallet"];
 const ORDER_STATUSES = ["baru", "diproses", "dikirim", "selesai", "batal"];
 
+/* Phone must normalize to 9-15 digits. Rejects "-", "abc", etc. whose
+ * normPhone is "" — an empty normalized phone must never match an order. */
+function validPhone(p) {
+  const d = store.normPhone(p);
+  return d.length >= 9 && d.length <= 15;
+}
+
 /* ---------------- HTTP plumbing ---------------- */
 
 function send(res, code, obj) {
@@ -234,12 +241,15 @@ async function epRegisterStart(req, res, body) {
     ["Nama", name, 100], ["Nomor HP", phone, 20], ["Email", email, 120], ["Password", password, 128],
   ]);
   if (regLenErr) return fail(res, 400, regLenErr);
+  if (!validPhone(phone))
+    return fail(res, 400, "Nomor HP tidak valid — isi nomor HP aktif ya (minimal 9 digit).");
   const passHash = await auth.hashPassword(password);
   try {
     await db.tx(async (s) => {
       const state = await store.ensureSeeded(s);
-      if (state.buyers.find((b) => b.email === email))
-        throw { httpError: [400, "Email ini sudah terdaftar — silakan masuk."] };
+      // Anti-enumeration: an already-registered email gets the same ok
+      // response as a fresh one, just without an OTP being sent.
+      if (state.buyers.find((b) => b.email === email)) return;
       await issueOtp(state, s, "register", email, {
         name: name,
         phone: phone,
@@ -393,14 +403,16 @@ async function epProfileUpdate(req, res, body) {
       const b = ctx.buyer;
       const name = String(body.name || "").trim();
       const phone = String(body.phone || "").trim();
-      if (name) b.name = name;
-      if (phone) b.phone = phone;
       const profLenErr = security.lengthError([
         ["Nama", name, 100], ["Nomor HP", phone, 20],
         ["Provinsi", body.province, 60], ["Kota", body.city, 60],
         ["Kecamatan", body.district, 60], ["Alamat", body.address, 300], ["Kode pos", body.postal, 10],
       ]);
       if (profLenErr) throw { httpError: [400, profLenErr] };
+      if (phone && !validPhone(phone))
+        throw { httpError: [400, "Nomor HP tidak valid — isi nomor HP aktif ya (minimal 9 digit)."] };
+      if (name) b.name = name;
+      if (phone) b.phone = phone;
       ["province", "city", "district", "address", "postal"].forEach((k) => {
         if (body[k] !== undefined) b[k] = String(body[k] || "").trim();
       });
@@ -439,7 +451,8 @@ async function epForgotStart(req, res, body) {
     await db.tx(async (s) => {
       const state = await store.ensureSeeded(s);
       const buyer = state.buyers.find((b) => b.email === email);
-      if (!buyer) throw { httpError: [404, "Email tidak ditemukan."] };
+      // Anti-enumeration: unknown email gets the same ok, no OTP sent.
+      if (!buyer) return;
       await issueOtp(state, s, "forgot", email, { buyerId: buyer.id });
     });
   } catch (e) {
@@ -468,7 +481,7 @@ async function epForgotVerify(req, res, body) {
         throw { httpError: [400, chk.error] };
       }
       const buyer = state.buyers.find((b) => b.id === (chk.otp.payload || {}).buyerId);
-      if (!buyer) throw { httpError: [404, "Akun tidak ditemukan."] };
+      if (!buyer) throw { httpError: [400, "Kode tidak ditemukan — minta kode baru ya."] };
       buyer.passHash = newHash;
       buyer.failedLogins = 0;
       buyer.lockedUntil = 0;
@@ -585,6 +598,8 @@ async function epOrdersCreate(req, res, body) {
         ["Alamat", address, 300], ["Kode pos", postal, 10],
       ]);
       if (ordLenErr) throw { httpError: [400, ordLenErr] };
+      if (!validPhone(phone))
+        throw { httpError: [400, "Nomor HP tidak valid — isi nomor HP aktif ya (minimal 9 digit)."] };
       if (itemsIn.length > 50)
         throw { httpError: [400, "Terlalu banyak item dalam satu pesanan."] };
       if (!province || !city || !district || !address)
@@ -726,25 +741,12 @@ async function epOrdersMine(req, res) {
     const out = await withSession(req, res, async (state, s, ctx) => {
       await sweepAndSave(state, s);
       const b = ctx.buyer;
-      const ph = store.normPhone(b.phone);
-      let changed = false;
-      // Server-side claim: guest orders whose checkout phone matches the
-      // account phone attach to the account — never orders owned by
-      // another account.
-      state.orders.forEach((o) => {
-        if (
-          (o.buyerId === null || o.buyerId === undefined) &&
-          ph &&
-          store.normPhone(o.phone) === ph
-        ) {
-          o.buyerId = b.id;
-          changed = true;
-        }
-      });
-      if (changed) await s.set(store.KEYS.orders, state.orders);
-      const mine = state.orders.filter(
-        (o) => o.buyerId === b.id || (ph && store.normPhone(o.phone) === ph)
-      );
+      // Orders belong to an account only when created while logged in
+      // (buyerId set at checkout). Account phone is NOT verified, so it
+      // must never claim or reveal guest orders — anyone who knows a
+      // victim's number could register with it and read their orders.
+      // Guest buyers track via order number + checkout phone instead.
+      const mine = state.orders.filter((o) => o.buyerId === b.id);
       return { orders: mine, buyer: store.publicBuyer(b) };
     });
     return send(res, 200, { ok: true, orders: out.orders, buyer: out.buyer });
@@ -757,6 +759,9 @@ async function epOrdersMine(req, res) {
 async function epOrdersTrack(req, res, body) {
   const no = String(body.number || "").trim().toUpperCase();
   const ph = store.normPhone(body.phone || "");
+  // Empty/short normalized phone must never match (legacy orders may
+  // carry a non-numeric phone that normalizes to "").
+  if (!validPhone(ph)) return send(res, 200, { ok: true, found: false });
   let found = null;
   await db.tx(async (s) => {
     const state = await store.ensureSeeded(s);
@@ -770,19 +775,15 @@ async function epOrdersTrack(req, res, body) {
   return send(res, 200, { ok: true, found: true, order: found });
 }
 
-/* Authorization for proof/rate: session owner OR guest with matching phone. */
+/* Authorization for proof/rate: session owner (buyerId from checkout)
+ * OR guest presenting the checkout phone. Account phone alone never
+ * grants access — it is unverified. */
 function orderAccess(state, req, body, order) {
   const ctx = findSession(state, req);
-  if (ctx) {
-    const ph = store.normPhone(ctx.buyer.phone);
-    if (
-      order.buyerId === ctx.buyer.id ||
-      (ph && store.normPhone(order.phone) === ph)
-    )
-      return true;
-  }
-  if (body.phone && store.normPhone(body.phone) === store.normPhone(order.phone))
-    return true;
+  if (ctx && order.buyerId === ctx.buyer.id) return true;
+  const given = store.normPhone(body.phone || "");
+  const orderPh = store.normPhone(order.phone);
+  if (validPhone(given) && validPhone(orderPh) && given === orderPh) return true;
   return false;
 }
 
@@ -802,6 +803,17 @@ async function epOrdersProof(req, res, body) {
       if (!order) throw { httpError: [404, "Pesanan tidak ditemukan."] };
       if (!orderAccess(state, req, body, order))
         throw { httpError: [403, "Pesanan ini bukan milikmu."] };
+      // Proof only while payment is still open — never overwrite a
+      // verified/finished/cancelled order or reset its payment status.
+      if (
+        order.status === "batal" ||
+        order.status === "selesai" ||
+        (order.paymentStatus !== "belum_bayar" &&
+          order.paymentStatus !== "menunggu_verifikasi")
+      )
+        throw {
+          httpError: [400, "Bukti pembayaran tidak bisa diubah untuk pesanan ini."],
+        };
       order.proof = proof;
       // Label risiko keaslian bukti (heuristik, tidak memblokir upload).
       try {
@@ -1353,8 +1365,9 @@ async function epAdminForgotStart(req, res, body) {
   try {
     await db.tx(async (s) => {
       const state = await store.ensureSeeded(s);
-      if (!state.adminCfg || state.adminCfg.email !== email)
-        throw { httpError: [404, "Email itu bukan email pemilik toko."] };
+      // Anti-enumeration: non-owner email gets the same ok, no OTP sent,
+      // so guessing the owner email is never confirmed.
+      if (!state.adminCfg || state.adminCfg.email !== email) return;
       await issueOtp(state, s, "admin_reset", email, {});
     });
   } catch (e) {
@@ -1374,7 +1387,7 @@ async function epAdminForgotVerify(req, res, body) {
     await db.tx(async (s) => {
       const state = await store.ensureSeeded(s);
       if (!state.adminCfg || state.adminCfg.email !== email)
-        throw { httpError: [404, "Email itu bukan email pemilik toko."] };
+        throw { httpError: [400, "Kode tidak ditemukan — minta kode baru ya."] };
       const chk = checkOtp(state, "admin_reset", email, code);
       if (chk.error) {
         if (chk.saveAttempts) await s.set(store.KEYS.otpCodes, state.otpCodes);
@@ -1451,7 +1464,7 @@ async function epPushBuyerSubscribe(req, res, body) {
       const owns =
         (ctx && order.buyerId && ctx.buyer.id === order.buyerId) ||
         (orderEmail && email && email === orderEmail) ||
-        (!orderEmail && phone && phone === store.normPhone(order.phone));
+        (!orderEmail && validPhone(phone) && phone === store.normPhone(order.phone));
       if (!owns)
         throw {
           httpError: [403, "Pesanan ini tidak cocok dengan email/HP checkout-nya."],

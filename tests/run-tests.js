@@ -191,15 +191,15 @@ async function t(name, fn) {
     assert.strictEqual(otps.length, 0, "OTP must be consumed");
   });
 
-  await t("duplicate email registration is rejected", async () => {
+  await t("duplicate email registration gets generic ok (anti-enumeration)", async () => {
     const res = await call("POST", "/api/auth/register/start", {
       name: "Dupe",
       phone: "081200000000",
       email: email1,
       password: "rahasia1",
     });
-    assert.strictEqual(res.code, 400);
-    assert(/sudah terdaftar/.test(res.body.error));
+    assert.strictEqual(res.code, 200);
+    assert.strictEqual(res.body.ok, true);
   });
 
   /* ---------- login lockout ---------- */
@@ -307,7 +307,7 @@ async function t(name, fn) {
     assert.strictEqual(res.body.order.paymentStatus, "belum_bayar");
     assert.strictEqual(res.body.order.buyerId, null, "guest order");
     var guestOrder = res.body.order;
-    // guest order gets claimed by phone when the matching account asks
+    // guest order must NOT be claimed by unverified account phone (pentest 2026-12-29)
     const reg = await call("POST", "/api/auth/register/start", {
       name: "Tamu Jadi Akun",
       phone: "0899-0000-1111",
@@ -324,8 +324,8 @@ async function t(name, fn) {
     const mine = await call("GET", "/api/orders/mine", undefined, bearer(cookieToken(v)));
     assert.strictEqual(mine.code, 200);
     assert(
-      mine.body.orders.some((o) => o.id === guestOrder.id && o.buyerId === v.body.buyer.id),
-      "guest order must be claimed by phone match"
+      !mine.body.orders.some((o) => o.id === guestOrder.id),
+      "guest order must not be claimed/revealed by phone match"
     );
   });
 
@@ -637,6 +637,13 @@ async function t(name, fn) {
       adminHeaders()
     );
     assert.strictEqual(done.code, 200);
+    const proofLate = await call(
+      "POST",
+      "/api/orders/proof",
+      { orderId: order1.id, proof: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=" },
+      bearer(token2)
+    );
+    assert.strictEqual(proofLate.code, 400, "proof must not overwrite selesai order");
     const r1 = await call(
       "POST",
       "/api/orders/rate",
@@ -863,7 +870,7 @@ async function t(name, fn) {
   /* ---------- admin forgot PIN: OTP to owner email ---------- */
   await t("admin forgot: OTP resets the admin PIN", async () => {
     const wrongMail = await call("POST", "/api/admin/forgot/start", { email: "orang@lain.id" });
-    assert.strictEqual(wrongMail.code, 404);
+    assert.strictEqual(wrongMail.code, 200, "generic ok, owner email never confirmed");
 
     const start = await call("POST", "/api/admin/forgot/start", { email: "pemilik@laras.id" });
     assert.strictEqual(start.code, 200, JSON.stringify(start.body));

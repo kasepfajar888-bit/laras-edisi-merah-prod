@@ -1,0 +1,4 @@
+Contact: mailto:halo@rawstatestore.my.id
+Expires: 2027-12-30T00:00:00.000Z
+Preferred-Languages: id, en
+Canonical: https://www.rawstatestore.my.id/.well-known/security.txt

@@ -71,5 +71,37 @@ const JPG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////
   assert.strictEqual(st.body.adminEmail, "halo@rawstatestore.my.id", "recovery email migrated");
   console.log("PASS security event log + recovery email");
 
+  // pentest 2026-12-29 regressions
+  assert.strictEqual(
+    security.clientIp({ headers: { "x-forwarded-for": "1.2.3.4, 203.0.113.7" } }),
+    "203.0.113.7",
+    "spoofed first XFF entry ignored, last (platform) entry used"
+  );
+  assert.strictEqual(
+    security.clientIp({ headers: { "x-vercel-forwarded-for": "198.51.100.9", "x-forwarded-for": "1.2.3.4" } }),
+    "198.51.100.9",
+    "vercel trusted header wins"
+  );
+  console.log("PASS clientIp anti-spoof");
+
+  const forgotUnknown = await call("POST", "/api/auth/forgot/start", { email: "nobody@example.com" });
+  assert.strictEqual(forgotUnknown.code, 200);
+  assert.strictEqual(forgotUnknown.body.ok, true);
+  const adminForgotUnknown = await call("POST", "/api/admin/forgot/start", { email: "nobody@example.com" });
+  assert.strictEqual(adminForgotUnknown.code, 200);
+  assert.strictEqual(adminForgotUnknown.body.ok, true);
+  console.log("PASS forgot anti-enumeration generic ok");
+
+  const badPhone = await call("POST", "/api/orders/create", {
+    name: "X", phone: "-", province: "Jawa Barat", city: "Bandung",
+    district: "Coblong", address: "Jl. X", paymentMethod: "transfer", courier: "jne",
+    items: [{ productId: 1, size: "M", color: "Hitam", qty: 1 }],
+  }, { "x-forwarded-for": "203.0.113.100" });
+  assert.strictEqual(badPhone.code, 400);
+  assert(/Nomor HP tidak valid/.test(badPhone.body.error));
+  const trackEmpty = await call("POST", "/api/orders/track", { number: "RAWSTATE-1", phone: "-" });
+  assert.strictEqual(trackEmpty.body.found, false);
+  console.log("PASS phone validation + empty-phone track rejected");
+
   console.log("\nAll security tests passed.");
 })().catch((e) => { console.error(e); process.exit(1); });

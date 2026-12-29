@@ -12,13 +12,18 @@ const ALERT_THROTTLE_MS = 15 * 60 * 1000;
 const lastAlertAt = new Map();
 
 function clientIp(req) {
-  const fwd =
-    (req.headers && (req.headers["x-forwarded-for"] || req.headers["X-Forwarded-For"])) || "";
-  return (
-    String(fwd).split(",")[0].trim() ||
-    (req.socket && req.socket.remoteAddress) ||
-    ""
-  );
+  const h = req.headers || {};
+  // Trusted platform headers first: Vercel sets x-vercel-forwarded-for /
+  // x-real-ip itself and overwrites client-supplied values. The plain
+  // x-forwarded-for chain starts with whatever the client sent, so only
+  // its LAST entry (appended by the platform edge) is trustworthy.
+  const vercelFwd = h["x-vercel-forwarded-for"] || h["X-Vercel-Forwarded-For"] || "";
+  if (vercelFwd) return String(vercelFwd).split(",")[0].trim();
+  const realIp = h["x-real-ip"] || h["X-Real-Ip"] || "";
+  if (realIp) return String(realIp).trim();
+  const fwd = h["x-forwarded-for"] || h["X-Forwarded-For"] || "";
+  const parts = String(fwd).split(",").map((p) => p.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : (req.socket && req.socket.remoteAddress) || "";
 }
 
 /* CSRF guard for state-changing requests: browsers always send Origin on
