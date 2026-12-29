@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://rawstatestore.my.id/sitemap.xml
+Sitemap: https://www.rawstatestore.my.id/sitemap.xml
